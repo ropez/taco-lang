@@ -119,6 +119,7 @@ pub enum TypeErrorKind {
     InvalidDestructure(ScriptType),
     InvalidIterable(ScriptType),
     InvalidQuestion(ScriptType),
+    InvalidCoalesce(ScriptType),
     InvalidCallable(ScriptType),
     InvalidMapTo(ScriptType),
     InvalidReturnType {
@@ -260,6 +261,9 @@ impl TypeError {
             }
             TypeErrorKind::InvalidQuestion(actual) => {
                 format!("Expected fallible or option type, found '{actual}'")
+            }
+            TypeErrorKind::InvalidCoalesce(actual) => {
+                format!("Expected option type, found '{actual}'")
             }
             TypeErrorKind::InvalidCallable(actual) => {
                 format!("Expected a callable, found '{actual}'")
@@ -445,3 +449,4 @@ fn format_error_details(source: &str, loc: Loc) -> result::Result<Vec<String>, f
 
     Ok(ret)
 }
+

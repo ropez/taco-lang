@@ -18,14 +18,14 @@ use crate::{
     pattern_matching::resolve_tuple_patterns,
     script_type::{ScriptType, TupleItemType, TupleType},
     script_value::{Fallible, ScriptFunction, ScriptValue, Tuple, TupleItem},
-    stdlib::{list::List, pipe::exec_spawn},
+    stdlib::{list::List},
     type_scope::{TypeDefinition, TypeScope, eval_function},
 };
 
 #[cfg(feature = "pipe")]
 use crate::{
     native::ReadableExt,
-    stdlib::pipe::{PipeImpl, PipeType, Tracker, exec_pipe},
+    stdlib::pipe::{PipeImpl, PipeType, Tracker, exec_pipe, exec_spawn},
 };
 
 #[derive(Debug)]
@@ -376,8 +376,13 @@ impl Interpreter {
                         _ => (),
                     }
                 },
+                #[cfg(feature = "pipe")]
                 Statement::Spawn { body } => {
                     exec_spawn(self, Arc::clone(body), scope.clone())?;
+                }
+                #[cfg(not(feature = "pipe"))]
+                Statement::Spawn { body } => {
+                    return Err(ScriptError::panic("pipes are not enabled"));
                 }
                 Statement::Expression(expr) => {
                     let val = self.eval_expr(expr, &scope)?;

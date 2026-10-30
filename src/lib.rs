@@ -53,7 +53,7 @@ pub fn wasm_main(src: &str) -> String {
     }
 }
 
-pub fn check_output(src: &str) -> Result<String, Error> {
+pub fn check_output(src: &str) -> Result<String, Vec<Error>> {
     let stdout = OutputAdapter::new();
 
     check_call(src, stdout.clone())?;
@@ -61,29 +61,30 @@ pub fn check_output(src: &str) -> Result<String, Error> {
     Ok(stdout.output())
 }
 
-pub fn check_call<O>(src: &str, out: O) -> Result<(), Error>
+pub fn check_call<O>(src: &str, out: O) -> Result<(), Vec<Error>>
 where
     O: Write + Send + Sync + 'static,
 {
-    let (validator, interpreter) = setup(out);
+    let (mut validator, interpreter) = setup(out);
 
     let ast = Parser::new(src)
         .parse()
-        .map_err(|err| err.into_source_error(src))?;
+        .map_err(|err| vec![err.into_source_error(src)])?;
 
-    validator
-        .validate(&ast)
-        .map_err(|err| err.into_source_error(src))?;
+    let errors = validator.validate(&ast);
+    if !errors.is_empty() {
+        return Err(errors.into_iter().map(|err| err.into_source_error(src)).collect());
+    }
 
     interpreter
         .execute(&ast)
-        .map_err(|err| err.into_source_error(src))?;
+        .map_err(|err| vec![err.into_source_error(src)])?;
 
     #[cfg(feature = "pipe")]
     {
         let errors = interpreter.tracker.wait_all();
         if let Some(err) = errors.first() {
-            Err(err.clone().into_source_error(src))
+            Err(vec![err.clone().into_source_error(src)])
         } else {
             Ok(())
         }
@@ -95,15 +96,16 @@ where
 
 pub fn check(src: &str) -> Result<(), Error> {
     let out = OutputAdapter::new();
-    let (validator, _) = setup(out);
+    let (mut validator, _) = setup(out);
 
     let ast = Parser::new(src)
         .parse()
         .map_err(|err| err.into_source_error(src))?;
 
-    validator
-        .validate(&ast)
-        .map_err(|err| err.into_source_error(src))?;
+    validator.validate(&ast);
+
+    // XXX TODO Handle errors
+    // .map_err(|err| err.into_source_error(src))?;
 
     Ok(())
 }
@@ -148,15 +150,16 @@ impl TestStats {
 pub fn run_tests(src: &str) -> Result<TestStats, Error> {
     let stdout = OutputAdapter::new();
 
-    let (validator, interpreter) = setup(stdout.clone());
+    let (mut validator, interpreter) = setup(stdout.clone());
 
     let ast = Parser::new(src)
         .parse()
         .map_err(|err| err.into_source_error(src))?;
 
-    validator
-        .validate(&ast)
-        .map_err(|err| err.into_source_error(src))?;
+    validator.validate(&ast);
+
+    // XXX TODO Handle errors
+    // .map_err(|err| err.into_source_error(src))?;
 
     let exported = interpreter
         .execute(&ast)

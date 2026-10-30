@@ -43,6 +43,6 @@ fn test_question_operator() {
 
     match check_output(src) {
         Ok(out) => assert_eq!("42 bananas\nno pineapples\n", out),
-        Err(err) => panic!("{err}"),
+        Err(err) => panic!("{err:?}"),
     };
 }

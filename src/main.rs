@@ -37,8 +37,10 @@ fn main() -> io::Result<()> {
         check_call(&src, stdout())
     };
 
-    if let Err(err) = result {
-        eprintln!("{err}");
+    if let Err(errors) = result {
+        for err in errors {
+            eprintln!("{err}");
+        }
     }
 
     Ok(())
