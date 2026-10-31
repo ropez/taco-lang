@@ -5,11 +5,12 @@ use crate::{
     ident::Ident,
     interpreter::Interpreter,
     native::{
-        NativeFunction, NativeFunctionRef, NativeMethod, NativeMethodRef,
-        NativeTypeMethod, NativeTypeMethodRef, NativeTypeRef,
+        NativeFunction, NativeFunctionRef, NativeMethod, NativeMethodRef, NativeTypeMethod,
+        NativeTypeMethodRef, NativeTypeRef,
     },
     output_adapter::OutputAdapter,
     parser::Parser,
+    runtime::Runtime,
     script_type::{RecType, ScriptType, UnionType},
     script_value::{ScriptValue, Tuple},
     type_scope::TypeDefinition,
@@ -27,6 +28,7 @@ pub mod interpreter;
 pub mod lexer;
 pub mod native;
 pub mod parser;
+pub mod runtime;
 pub mod script_type;
 pub mod script_value;
 pub mod type_scope;
@@ -65,17 +67,21 @@ pub fn check_call<O>(src: &str, out: O) -> Result<(), Vec<Error>>
 where
     O: Write + Send + Sync + 'static,
 {
-    let (mut validator, interpreter) = setup(out);
+    let runtime = setup(out);
 
     let ast = Parser::new(src)
         .parse()
         .map_err(|err| vec![err.into_source_error(src)])?;
 
-    let errors = validator.validate(&ast);
+    let errors = Validator::new(runtime.clone()).validate(&ast);
     if !errors.is_empty() {
-        return Err(errors.into_iter().map(|err| err.into_source_error(src)).collect());
+        return Err(errors
+            .into_iter()
+            .map(|err| err.into_source_error(src))
+            .collect());
     }
 
+    let interpreter = Interpreter::new(runtime);
     interpreter
         .execute(&ast)
         .map_err(|err| vec![err.into_source_error(src)])?;
@@ -96,13 +102,13 @@ where
 
 pub fn check(src: &str) -> Result<(), Error> {
     let out = OutputAdapter::new();
-    let (mut validator, _) = setup(out);
+    let runtime = setup(out);
 
     let ast = Parser::new(src)
         .parse()
         .map_err(|err| err.into_source_error(src))?;
 
-    validator.validate(&ast);
+    let errors = Validator::new(runtime).validate(&ast);
 
     // XXX TODO Handle errors
     // .map_err(|err| err.into_source_error(src))?;
@@ -150,17 +156,18 @@ impl TestStats {
 pub fn run_tests(src: &str) -> Result<TestStats, Error> {
     let stdout = OutputAdapter::new();
 
-    let (mut validator, interpreter) = setup(stdout.clone());
+    let runtime = setup(stdout.clone());
 
     let ast = Parser::new(src)
         .parse()
         .map_err(|err| err.into_source_error(src))?;
 
-    validator.validate(&ast);
+    let errors = Validator::new(runtime.clone()).validate(&ast);
 
     // XXX TODO Handle errors
     // .map_err(|err| err.into_source_error(src))?;
 
+    let interpreter = Interpreter::new(runtime);
     let exported = interpreter
         .execute(&ast)
         .map_err(|err| err.into_source_error(src))?;
@@ -198,7 +205,7 @@ pub fn run_tests(src: &str) -> Result<TestStats, Error> {
     Ok(stats)
 }
 
-pub fn setup<O>(out: O) -> (Validator, Interpreter)
+pub fn setup<O>(out: O) -> Runtime
 where
     O: Write + Send + Sync + 'static,
 {
@@ -208,9 +215,7 @@ where
 
     stdlib::build(&mut builder, out);
 
-    let validator = builder.build_validator();
-    let interpreter = builder.build_interpreter();
-    (validator, interpreter)
+    builder.build_runtime()
 }
 
 #[derive(Default)]
@@ -280,19 +285,11 @@ impl Builder {
             .insert(name.into(), TypeDefinition::NativeType(t));
     }
 
-    fn build_validator(&self) -> Validator {
-        Validator::default()
-            .with_types(self.types.clone())
-            .with_globals(self.global_types.clone())
-            .with_methods(self.methods.clone())
-            .with_type_methods(self.type_methods.clone())
-    }
-
-    fn build_interpreter(&self) -> Interpreter {
-        Interpreter::default()
-            .with_types(self.types.clone())
-            .with_globals(self.global_values.clone())
-            .with_methods(self.methods.clone())
-            .with_type_methods(self.type_methods.clone())
+    fn build_runtime(self) -> Runtime {
+        Runtime::default()
+            .with_types(self.types)
+            .with_globals(self.global_types, self.global_values)
+            .with_methods(self.methods)
+            .with_type_methods(self.type_methods)
     }
 }

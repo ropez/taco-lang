@@ -15,6 +15,7 @@ use std::sync::RwLock;
 use taco::lexer::Loc;
 use taco::parser::Parser;
 use taco::setup;
+use taco::validate::Validator;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (connection, io_threads) = Connection::stdio();
@@ -155,7 +156,7 @@ fn handle_request(
 
             let mut parser = Parser::new(&ctx.text);
 
-            let (mut validator, _) = setup(stderr());
+            let runtime = setup(stderr());
 
             let mut report = FullDocumentDiagnosticReport::default();
             match parser.parse() {
@@ -168,7 +169,7 @@ fn handle_request(
                     }
                 }
                 Ok(ast) => {
-                    let errors = validator.validate(&ast);
+                    let errors = Validator::new(runtime).validate(&ast);
 
                     for err in errors {
                         let range = err

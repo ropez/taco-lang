@@ -8,14 +8,14 @@ use async_lock::RwLock;
 
 use crate::{
     error::{ScriptError, ScriptErrorKind, ScriptResult},
-    ident::{Ident, global},
+    ident::Ident,
     lexer::Src,
-    native::{NativeMethodRef, NativeTypeMethodRef},
     parser::{
         Assignee, CallExpression, Expression, Literal, MatchArm, MatchPattern, MatchPatternItem,
         Statement,
     },
     pattern_matching::resolve_tuple_patterns,
+    runtime::Runtime,
     script_type::{ScriptType, TupleItemType, TupleType},
     script_value::{Fallible, ScriptFunction, ScriptValue, Tuple, TupleItem},
     stdlib::list::List,
@@ -67,11 +67,11 @@ impl Clone for Scope {
 }
 
 impl Scope {
-    fn new(types: HashMap<Ident, TypeDefinition>, globals: HashMap<Ident, ScriptValue>) -> Self {
+    fn new(runtime: &Runtime) -> Self {
         Self {
-            locals: globals,
+            locals: runtime.global_values.clone(),
             local_functions: Default::default(),
-            types: TypeScope::new(types),
+            types: TypeScope::new(runtime.types.clone()),
             arguments: Default::default(),
         }
     }
@@ -108,71 +108,22 @@ impl fmt::Debug for Scope {
 
 #[derive(Clone, Default)]
 pub struct Interpreter {
-    types: HashMap<Ident, TypeDefinition>,
-    globals: HashMap<Ident, ScriptValue>,
-
-    methods: HashMap<(Ident, Ident), NativeMethodRef>,
-    type_methods: HashMap<Ident, NativeTypeMethodRef>,
+    runtime: Runtime,
 
     #[cfg(feature = "pipe")]
     pub(crate) tracker: Tracker,
 }
 
 impl Interpreter {
-    pub(crate) fn with_types<T>(self, iter: T) -> Self
-    where
-        T: IntoIterator<Item = (Ident, TypeDefinition)>,
-    {
-        let mut types = self.types;
-        types.extend(iter);
-        Self { types, ..self }
-    }
-
-    pub(crate) fn with_globals<T>(self, iter: T) -> Self
-    where
-        T: IntoIterator<Item = (Ident, ScriptValue)>,
-    {
-        let mut globals = self.globals;
-        globals.extend(iter);
-        Self { globals, ..self }
-    }
-
-    pub(crate) fn with_methods(self, more: HashMap<(Ident, Ident), NativeMethodRef>) -> Self {
-        let mut methods = self.methods;
-        methods.extend(more);
-
-        Self { methods, ..self }
-    }
-
-    pub(crate) fn with_type_methods(self, more: HashMap<Ident, NativeTypeMethodRef>) -> Self {
-        let mut type_methods = self.type_methods;
-        type_methods.extend(more);
-
+    pub(crate) fn new(runtime: Runtime) -> Self {
         Self {
-            type_methods,
-            ..self
+            runtime,
+            tracker: Default::default(),
         }
     }
 
-    fn get_method(&self, subject: &ScriptValue, name: &Ident) -> Option<NativeMethodRef> {
-        let ns = match subject {
-            ScriptValue::Int(_) => global::INT.into(),
-            ScriptValue::String { .. } => global::STRING.into(),
-            ScriptValue::Range(_, _) => global::RANGE.into(),
-            ScriptValue::List(_) => global::LIST.into(),
-            ScriptValue::Tuple(_) => global::TUPLE.into(),
-            ScriptValue::Rec { .. } => global::REC.into(),
-            ScriptValue::Union { .. } => global::UNION.into(),
-            ScriptValue::Opt(_) => global::OPT.into(),
-            ScriptValue::Fallible(_) => global::FALLIBLE.into(),
-            ScriptValue::Native(typ, _) => return typ.get_method(name),
-            _ => todo!("NS for {subject}"),
-        };
-        self.methods.get(&(ns, name.clone())).cloned()
-    }
-
     pub fn execute(&self, ast: &[Statement]) -> ScriptResult<HashMap<Ident, ScriptValue>> {
-        let mut scope = Scope::new(self.types.clone(), self.globals.clone());
+        let mut scope = Scope::new(&self.runtime);
 
         // During evaluation, we don't really care about type inferrence.
         scope.types = scope.types.with_expected(ScriptType::Unknown);
@@ -221,11 +172,15 @@ impl Interpreter {
                 }
                 Statement::Rec(rec) => {
                     let mut tv = TypeValidator::new();
-                    scope.types.insert(&rec.name, tv.eval_rec(rec, &scope.types));
+                    scope
+                        .types
+                        .insert(&rec.name, tv.eval_rec(rec, &scope.types));
                 }
                 Statement::Union(def) => {
                     let mut tv = TypeValidator::new();
-                    scope.types.insert(&def.name, tv.eval_union(def, &scope.types));
+                    scope
+                        .types
+                        .insert(&def.name, tv.eval_union(def, &scope.types));
                 }
                 Statement::Iteration {
                     ident,
@@ -469,8 +424,8 @@ impl Interpreter {
                         let qualified_name = Ident::qualified_name(prefix, name);
                         if let Some(v) = scope.locals.get(&qualified_name) {
                             v.clone()
-                        } else if let Some(method) = self.type_methods.get(name) {
-                            ScriptValue::NativeTypeMethodBound(method.clone(), typedef.clone())
+                        } else if let Some(method) = self.runtime.get_type_method(name) {
+                            ScriptValue::NativeTypeMethodBound(method, typedef.clone())
                         } else if let TypeDefinition::UnionDefinition(v) = typedef {
                             if let Some((index, variant)) =
                                 v.variants.iter().enumerate().find(|(_, v)| v.name == *name)
@@ -514,8 +469,8 @@ impl Interpreter {
                     return Ok(val.clone());
                 }
 
-                if let Some(method) = self.get_method(&subject, key) {
-                    ScriptValue::NativeMethodBound(method.clone(), subject.into())
+                if let Some(method) = self.runtime.lookup_value_method(&subject, key) {
+                    ScriptValue::NativeMethodBound(method, subject.into())
                 } else {
                     let prefix = match &subject {
                         ScriptValue::Rec { def, .. } => Some(Ident::clone(&def.name)),

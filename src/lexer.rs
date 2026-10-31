@@ -32,7 +32,7 @@ impl Loc {
 #[derive(Clone)]
 pub struct Src<T> {
     inner: T,
-    pub(crate) loc: Loc,
+    pub loc: Loc,
 }
 
 impl<T> Src<T>

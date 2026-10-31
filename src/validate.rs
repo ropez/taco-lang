@@ -9,14 +9,14 @@ use async_lock::{Mutex, RwLock};
 use crate::{
     error::{TypeError, TypeErrorKind, TypeResult},
     fmt::fmt_tuple,
-    ident::{Ident, global},
+    ident::Ident,
     lexer::{Loc, Src},
-    native::{NativeMethodRef, NativeTypeMethodRef},
     parser::{
         ArgumentExpression, Assignee, CallExpression, Expression, Function, Literal, MatchArm,
         MatchPattern, MatchPatternItem, Statement,
     },
     pattern_matching::{resolve_tuple_patterns, validate_patterns},
+    runtime::Runtime,
     script_type::{FunctionType, ScriptFunction, ScriptType, TupleItemType, TupleType},
     stdlib,
     type_scope::{TypeDefinition, TypeScope, TypeValidator},
@@ -64,11 +64,11 @@ impl Clone for Scope {
 }
 
 impl Scope {
-    fn new(types: HashMap<Ident, TypeDefinition>, globals: HashMap<Ident, ScriptType>) -> Self {
+    fn new(runtime: &Runtime) -> Self {
         Self {
-            locals: globals,
+            locals: runtime.global_types.clone(),
             local_functions: Default::default(),
-            types: TypeScope::new(types),
+            types: TypeScope::new(runtime.types.clone()),
             allowed_return_type: None,
             arguments: TupleType::identity(),
         }
@@ -155,10 +155,7 @@ impl ReturnType {
 
 #[derive(Default)]
 pub struct Validator {
-    types: HashMap<Ident, TypeDefinition>,
-    globals: HashMap<Ident, ScriptType>,
-    methods: HashMap<(Ident, Ident), NativeMethodRef>,
-    type_methods: HashMap<Ident, NativeTypeMethodRef>,
+    runtime: Runtime,
 
     // Keep track of which function bodies have been visited (evaluated).
     // This is needed to be able to lazily evaluate functions when first called, while making sure
@@ -171,60 +168,16 @@ pub struct Validator {
 }
 
 impl Validator {
-    pub(crate) fn with_types<T>(self, iter: T) -> Self
-    where
-        T: IntoIterator<Item = (Ident, TypeDefinition)>,
-    {
-        let mut types = self.types;
-        types.extend(iter);
-        Self { types, ..self }
-    }
-
-    pub(crate) fn with_globals<T>(self, iter: T) -> Self
-    where
-        T: IntoIterator<Item = (Ident, ScriptType)>,
-    {
-        let mut globals = self.globals;
-        globals.extend(iter);
-        Self { globals, ..self }
-    }
-
-    pub(crate) fn with_methods(self, more: HashMap<(Ident, Ident), NativeMethodRef>) -> Self {
-        let mut methods = self.methods;
-        methods.extend(more);
-
-        Self { methods, ..self }
-    }
-
-    pub(crate) fn with_type_methods(self, more: HashMap<Ident, NativeTypeMethodRef>) -> Self {
-        let mut type_methods = self.type_methods;
-        type_methods.extend(more);
-
+    pub fn new(runtime: Runtime) -> Self {
         Self {
-            type_methods,
-            ..self
+            runtime,
+            visited_blocks: Default::default(),
+            errors: Default::default(),
         }
     }
 
-    fn get_method(&self, subject: &ScriptType, name: &Ident) -> Option<NativeMethodRef> {
-        let ns = match subject {
-            ScriptType::Int => global::INT.into(),
-            ScriptType::Str => global::STRING.into(),
-            ScriptType::Range => global::RANGE.into(),
-            ScriptType::RecInstance(_) => global::REC.into(),
-            ScriptType::UnionInstance(_) => global::UNION.into(),
-            ScriptType::Tuple(_) => global::TUPLE.into(),
-            ScriptType::EmptyList | ScriptType::List(_) => global::LIST.into(),
-            ScriptType::Opt(_) => global::OPT.into(),
-            ScriptType::Fallible(_, _) => global::FALLIBLE.into(),
-            ScriptType::Native(ext) => return ext.get_method(name),
-            _ => todo!("NS for {subject}"),
-        };
-        self.methods.get(&(ns, name.clone())).cloned()
-    }
-
     pub fn validate(&mut self, ast: &[Statement]) -> Vec<TypeError> {
-        self.validate_block(ast, Scope::new(self.types.clone(), self.globals.clone()));
+        self.validate_block(ast, Scope::new(&self.runtime));
         self.errors.clone()
     }
 
@@ -550,9 +503,9 @@ impl Validator {
                     let qualified_name = Ident::qualified_name(prefix, name);
                     if let Some(value) = scope.get_local(&qualified_name) {
                         Ok(value.clone())
-                    } else if let Some(m) = self.type_methods.get(name) {
+                    } else if let Some(m) = self.runtime.get_type_method(name) {
                         Ok(ScriptType::NativeTypeMethodBound(
-                            m.clone(),
+                            m,
                             TypeDefinition::clone(typedef),
                         ))
                     } else if let TypeDefinition::UnionDefinition(def) = typedef {
@@ -611,11 +564,8 @@ impl Validator {
                     return Ok(item.clone());
                 }
 
-                if let Some(method) = self.get_method(&subject, key) {
-                    Ok(ScriptType::NativeMethodBound(
-                        method.clone(),
-                        subject.into(),
-                    ))
+                if let Some(method) = self.runtime.lookup_type_method(&subject, key) {
+                    Ok(ScriptType::NativeMethodBound(method, subject.into()))
                 } else {
                     let prefix = match &subject {
                         ScriptType::RecInstance(def) => Some(Ident::clone(&def.name)),
