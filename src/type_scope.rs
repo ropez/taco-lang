@@ -3,14 +3,15 @@ use std::{collections::HashMap, fmt::Write, sync::Arc};
 use crate::{
     error::{TypeError, TypeErrorKind, TypeResult},
     ident::Ident,
-    lexer::Src,
+    lexer::{Loc, Src},
     native::NativeTypeRef,
     parser::{
         AttributeExpression, Expression, Function, Literal, ParamExpression, Record,
         TypeExpression, UnionExpression,
     },
     script_type::{
-        FunctionType, RecType, ScriptType, TupleItemType, TupleType, TypeAttribute, UnionType, UnionVariantType,
+        FunctionType, RecType, ScriptType, TupleItemType, TupleType, TypeAttribute, UnionType,
+        UnionVariantType,
     },
     script_value::{ScriptValue, Tuple, TupleItem},
 };
@@ -74,56 +75,18 @@ impl TypeScope {
         self.types.get(name)
     }
 
-    fn insert(&mut self, name: impl Into<Ident>, def: TypeDefinition) {
+    pub(crate) fn insert(&mut self, name: impl Into<Ident>, def: TypeDefinition) {
         self.types.insert(name.into(), def);
-    }
-
-    pub(crate) fn eval_rec(&mut self, rec: &Record) -> TypeResult<()> {
-        let rec_type = RecType::new_with_attrs(
-            &rec.name,
-            eval_params(&rec.params, self)?,
-            eval_type_attrs(&rec.attrs)?,
-        );
-
-        self.insert(&rec.name, TypeDefinition::RecDefinition(rec_type));
-
-        Ok(())
-    }
-
-    pub(crate) fn eval_union(&mut self, def: &UnionExpression) -> TypeResult<()> {
-        let union_type = UnionType::new_with_attrs(
-            &def.name,
-            def.variants
-                .iter()
-                .map(|v| {
-                    let params = v
-                        .params
-                        .as_ref()
-                        .map(|p| eval_params(p, self))
-                        .transpose()?;
-                    Ok(UnionVariantType::new_with_attrs(
-                        &v.name,
-                        params,
-                        eval_type_attrs(&v.attrs)?,
-                    ))
-                })
-                .collect::<TypeResult<Vec<UnionVariantType>>>()?,
-            eval_type_attrs(&def.attrs)?,
-        );
-
-        self.insert(&def.name, TypeDefinition::UnionDefinition(union_type));
-
-        Ok(())
     }
 }
 
 pub(crate) fn eval_function(source: &Function, scope: &TypeScope) -> TypeResult<Arc<FunctionType>> {
-    let params = eval_params(&source.params, scope)?;
+    let mut tv = TypeValidator::new();
+    let params = tv.eval_params(&source.params, scope);
     let ret = source
         .type_expr
         .as_ref()
-        .map(|expr| eval_type_expr(expr, scope))
-        .transpose()?
+        .map(|expr| tv.eval_type_expr(expr, scope))
         .unwrap_or_else(ScriptType::identity);
 
     let function = FunctionType::new(params, ret);
@@ -131,165 +94,239 @@ pub(crate) fn eval_function(source: &Function, scope: &TypeScope) -> TypeResult<
     Ok(function)
 }
 
-pub(crate) fn eval_params(params: &[ParamExpression], scope: &TypeScope) -> TypeResult<TupleType> {
-    let mut items = Vec::new();
+pub(crate) struct TypeValidator {
+    pub(crate) errors: Vec<TypeError>,
+}
 
-    let expected_params = if let Some(ScriptType::Function(fun)) = &scope.expected_type {
-        Some(fun.params.items())
-    } else {
-        None
-    };
+impl TypeValidator {
+    pub(crate) fn new() -> Self {
+        Self { errors: Vec::new() }
+    }
 
-    if let Some(expected) = expected_params {
-        let mut expected_positional = expected.iter().filter(|arg| arg.name.is_none());
-        for param in params {
-            let exp = if let Some(name) = &param.name {
-                expected
-                    .iter()
-                    .find(|e| e.name.as_ref() == Some(name))
-                    .or_else(|| expected_positional.next())
-            } else {
-                expected_positional.next()
-            };
-            let typ = eval_type_expr(
-                &param.type_expr,
-                &scope.with_expected(exp.map(|it| it.value.clone())),
-            )?;
+    pub(crate) fn eval_rec(&mut self, rec: &Record, scope: &TypeScope) -> TypeDefinition {
+        let rec_type = RecType::new_with_attrs(
+            &rec.name,
+            self.eval_params(&rec.params, scope),
+            self.eval_type_attrs(&rec.attrs),
+        );
 
-            // XXX Should evaluate _type_ of expression, not only value
-            // E.g. This should fail validation, but fails in runtime:
-            // @json(name: 2)
+        TypeDefinition::RecDefinition(rec_type)
+    }
 
-            let attrs = eval_type_attrs(&param.attrs)?;
+    pub(crate) fn eval_union(
+        &mut self,
+        def: &UnionExpression,
+        scope: &TypeScope,
+    ) -> TypeDefinition {
+        let union_type = UnionType::new_with_attrs(
+            &def.name,
+            def.variants
+                .iter()
+                .map(|v| {
+                    let params = v.params.as_ref().map(|p| self.eval_params(p, scope));
 
-            items.push(TupleItemType::new_with_attrs(
-                param.name.clone(),
-                typ,
-                attrs,
-            ))
+                    UnionVariantType::new_with_attrs(
+                        &v.name,
+                        params,
+                        self.eval_type_attrs(&v.attrs),
+                    )
+                })
+                .collect::<Vec<UnionVariantType>>(),
+            self.eval_type_attrs(&def.attrs),
+        );
+
+        TypeDefinition::UnionDefinition(union_type)
+    }
+
+    pub(crate) fn eval_params(
+        &mut self,
+        params: &[ParamExpression],
+        scope: &TypeScope,
+    ) -> TupleType {
+        let mut items = Vec::new();
+
+        let expected_params = if let Some(ScriptType::Function(fun)) = &scope.expected_type {
+            Some(fun.params.items())
+        } else {
+            None
+        };
+
+        if let Some(expected) = expected_params {
+            let mut expected_positional = expected.iter().filter(|arg| arg.name.is_none());
+            for param in params {
+                let exp = if let Some(name) = &param.name {
+                    expected
+                        .iter()
+                        .find(|e| e.name.as_ref() == Some(name))
+                        .or_else(|| expected_positional.next())
+                } else {
+                    expected_positional.next()
+                };
+                let typ = self.eval_type_expr(
+                    &param.type_expr,
+                    &scope.with_expected(exp.map(|it| it.value.clone())),
+                );
+
+                // XXX Should evaluate _type_ of expression, not only value
+                // E.g. This should fail validation, but fails in runtime:
+                // @json(name: 2)
+
+                let attrs = self.eval_type_attrs(&param.attrs);
+
+                items.push(TupleItemType::new_with_attrs(
+                    param.name.clone(),
+                    typ,
+                    attrs,
+                ))
+            }
+        } else {
+            for param in params {
+                let typ = self.eval_type_expr(&param.type_expr, scope);
+                let attrs = self.eval_type_attrs(&param.attrs);
+
+                items.push(TupleItemType::new_with_attrs(
+                    param.name.clone(),
+                    typ,
+                    attrs,
+                ))
+            }
         }
-    } else {
-        for param in params {
-            let typ = eval_type_expr(&param.type_expr, scope)?;
-            let attrs = eval_type_attrs(&param.attrs)?;
 
-            items.push(TupleItemType::new_with_attrs(
-                param.name.clone(),
-                typ,
-                attrs,
-            ))
+        TupleType::new(items)
+    }
+
+    pub(crate) fn eval_type_expr(
+        &mut self,
+        type_expr: &Src<TypeExpression>,
+        scope: &TypeScope,
+    ) -> ScriptType {
+        match type_expr.as_ref() {
+            TypeExpression::Int => ScriptType::Int,
+            TypeExpression::Char => ScriptType::Char,
+            TypeExpression::Str => ScriptType::Str,
+            TypeExpression::Bool => ScriptType::Bool,
+            TypeExpression::Range => ScriptType::Range,
+            TypeExpression::Tuple(params) => {
+                let types = self.eval_params(params, scope);
+                ScriptType::Tuple(types)
+            }
+            TypeExpression::List(inner) => {
+                let inner = self.eval_type_expr(inner.as_ref(), scope);
+                ScriptType::list_of(inner)
+            }
+            TypeExpression::Opt(inner) => {
+                let inner = self.eval_type_expr(inner.as_ref(), scope);
+                ScriptType::opt_of(inner)
+            }
+            TypeExpression::Fallible(val, err) => {
+                let inner_value = self.eval_type_expr(val.as_ref(), scope);
+                let inner_error = self.eval_type_expr(err.as_ref(), scope);
+                ScriptType::fallible_of(inner_value, inner_error)
+            }
+            TypeExpression::TypeName(ident) => match scope.get(ident) {
+                Some(typedef) => ScriptType::from(typedef),
+                None => {
+                    self.errors.push(
+                        TypeError::new(TypeErrorKind::UndefinedReference(ident.clone()))
+                            .at(type_expr.loc),
+                    );
+                    ScriptType::Unknown
+                }
+            },
+            TypeExpression::SelfType => {
+                if let Some(t) = &scope.self_type {
+                    t.clone()
+                } else {
+                    self.errors
+                        .push(TypeError::new(TypeErrorKind::SelfNotAllowed).at(type_expr.loc));
+                    ScriptType::Unknown
+                }
+            }
+            TypeExpression::Infer => {
+                if let Some(t) = &scope.expected_type {
+                    t.clone()
+                } else {
+                    self.errors
+                        .push(TypeError::new(TypeErrorKind::TypeNotInferred).at(type_expr.loc));
+                    ScriptType::Unknown
+                }
+            }
         }
     }
 
-    Ok(TupleType::new(items))
-}
-
-pub(crate) fn eval_type_expr(
-    type_expr: &Src<TypeExpression>,
-    scope: &TypeScope,
-) -> TypeResult<ScriptType> {
-    match type_expr.as_ref() {
-        TypeExpression::Int => Ok(ScriptType::Int),
-        TypeExpression::Char => Ok(ScriptType::Char),
-        TypeExpression::Str => Ok(ScriptType::Str),
-        TypeExpression::Bool => Ok(ScriptType::Bool),
-        TypeExpression::Range => Ok(ScriptType::Range),
-        TypeExpression::Tuple(params) => {
-            let types = eval_params(params, scope)?;
-            Ok(ScriptType::Tuple(types))
-        }
-        TypeExpression::List(inner) => {
-            let inner = eval_type_expr(inner.as_ref(), scope)?;
-            Ok(ScriptType::list_of(inner))
-        }
-        TypeExpression::Opt(inner) => {
-            let inner = eval_type_expr(inner.as_ref(), scope)?;
-            Ok(ScriptType::opt_of(inner))
-        }
-        TypeExpression::Fallible(val, err) => {
-            let inner_value = eval_type_expr(val.as_ref(), scope)?;
-            let inner_error = eval_type_expr(err.as_ref(), scope)?;
-            Ok(ScriptType::fallible_of(inner_value, inner_error))
-        }
-        TypeExpression::TypeName(ident) => match scope.get(ident) {
-            Some(typedef) => Ok(ScriptType::from(typedef)),
-            None => Err(
-                TypeError::new(TypeErrorKind::UndefinedReference(ident.clone())).at(type_expr.loc),
-            ),
-        },
-        TypeExpression::SelfType => {
-            if let Some(t) = &scope.self_type {
-                Ok(t.clone())
-            } else {
-                Err(TypeError::new(TypeErrorKind::SelfNotAllowed).at(type_expr.loc))
-            }
-        }
-        TypeExpression::Infer => {
-            if let Some(t) = &scope.expected_type {
-                Ok(t.clone())
-            } else {
-                Err(TypeError::new(TypeErrorKind::TypeNotInferred).at(type_expr.loc))
-            }
-        }
-    }
-}
-
-fn eval_type_attrs(attrs: &[Src<AttributeExpression>]) -> TypeResult<Vec<TypeAttribute>> {
-    attrs
-        .iter()
-        .map(|expr| {
-            let args = expr
-                .args
-                .as_ref()
-                .map(|args| {
+    fn eval_type_attrs(&mut self, attrs: &[Src<AttributeExpression>]) -> Vec<TypeAttribute> {
+        attrs
+            .iter()
+            .map(|expr| {
+                let args = expr.args.as_ref().map(|args| {
                     let items = args
                         .as_ref()
                         .iter()
-                        .map(|a| Ok(TupleItem::new(a.name.clone(), try_static_eval(&a.expr)?)))
-                        .collect::<TypeResult<Vec<_>>>()?;
-                    Ok(Tuple::new(items))
-                })
-                .transpose()?;
+                        .map(|a| TupleItem::new(a.name.clone(), self.try_static_eval(&a.expr)))
+                        .collect();
+                    Tuple::new(items)
+                });
 
-            Ok(TypeAttribute {
-                name: expr.name.clone(),
-                args,
+                TypeAttribute {
+                    name: expr.name.clone(),
+                    args,
+                }
             })
-        })
-        .collect::<TypeResult<Vec<_>>>()
-}
+            .collect()
+    }
 
-fn try_static_eval(expr: &Src<Expression>) -> TypeResult<ScriptValue> {
-    let err_mapper = |_| TypeError::new(TypeErrorKind::InvalidStaticExpression).at(expr.loc);
-
-    let opt = match expr.as_ref() {
-        Expression::Literal(literal) => match literal {
-            Literal::Str(s) => ScriptValue::string(Arc::clone(s)),
-            Literal::True => ScriptValue::Boolean(true),
-            Literal::False => ScriptValue::Boolean(false),
-            Literal::Int(n) => ScriptValue::Int(*n),
-            Literal::Char(c) => ScriptValue::Char(*c),
-        },
-        Expression::String(parts) => {
-            let mut builder = String::new();
-            for expr in parts {
-                let val = try_static_eval(expr)?;
-                write!(builder, "{}", val).unwrap();
+    fn try_static_eval(&mut self, expr: &Src<Expression>) -> ScriptValue {
+        match expr.as_ref() {
+            Expression::Literal(literal) => match literal {
+                Literal::Str(s) => ScriptValue::string(Arc::clone(s)),
+                Literal::True => ScriptValue::Boolean(true),
+                Literal::False => ScriptValue::Boolean(false),
+                Literal::Int(n) => ScriptValue::Int(*n),
+                Literal::Char(c) => ScriptValue::Char(*c),
+            },
+            Expression::String(parts) => {
+                let mut builder = String::new();
+                for expr in parts {
+                    let val = self.try_static_eval(expr);
+                    write!(builder, "{}", val).unwrap();
+                }
+                ScriptValue::string(builder)
             }
-            ScriptValue::string(builder)
+            Expression::Addition(lhs, rhs) => {
+                self.try_static_arithmetic(i64::checked_add, lhs, rhs, expr.loc)
+            }
+            Expression::Subtraction(lhs, rhs) => {
+                self.try_static_arithmetic(i64::checked_sub, lhs, rhs, expr.loc)
+            }
+            _ => {
+                self.errors
+                    .push(TypeError::new(TypeErrorKind::InvalidStaticExpression).at(expr.loc));
+                ScriptValue::opt(None)
+            }
         }
-        Expression::Addition(lhs, rhs) => {
-            let lhs = try_static_eval(lhs)?.as_int().map_err(err_mapper)?;
-            let rhs = try_static_eval(rhs)?.as_int().map_err(err_mapper)?;
-            ScriptValue::Int(lhs + rhs)
-        }
-        Expression::Subtraction(lhs, rhs) => {
-            let lhs = try_static_eval(lhs)?.as_int().map_err(err_mapper)?;
-            let rhs = try_static_eval(rhs)?.as_int().map_err(err_mapper)?;
-            ScriptValue::Int(lhs - rhs)
-        }
-        _ => Err(TypeError::new(TypeErrorKind::InvalidStaticExpression).at(expr.loc))?,
-    };
+    }
 
-    Ok(opt)
+    fn try_static_arithmetic<F>(
+        &mut self,
+        op: F,
+        lhs: &Src<Expression>,
+        rhs: &Src<Expression>,
+        loc: Loc,
+    ) -> ScriptValue
+    where
+        F: FnOnce(i64, i64) -> Option<i64>,
+    {
+        let lhs = self.try_static_eval(lhs);
+        let rhs = self.try_static_eval(rhs);
+
+        if let (ScriptValue::Int(lhs), ScriptValue::Int(rhs)) = (lhs, rhs) {
+            op(lhs, rhs)
+                .map(ScriptValue::Int)
+                .unwrap_or(ScriptValue::NaN)
+        } else {
+            self.errors
+                .push(TypeError::new(TypeErrorKind::InvalidStaticExpression).at(loc));
+            ScriptValue::NaN
+        }
+    }
 }

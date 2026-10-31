@@ -18,8 +18,8 @@ use crate::{
     pattern_matching::resolve_tuple_patterns,
     script_type::{ScriptType, TupleItemType, TupleType},
     script_value::{Fallible, ScriptFunction, ScriptValue, Tuple, TupleItem},
-    stdlib::{list::List},
-    type_scope::{TypeDefinition, TypeScope, eval_function},
+    stdlib::list::List,
+    type_scope::{TypeDefinition, TypeScope, TypeValidator, eval_function},
 };
 
 #[cfg(feature = "pipe")]
@@ -220,10 +220,12 @@ impl Interpreter {
                         .insert(ident, script_function);
                 }
                 Statement::Rec(rec) => {
-                    scope.types.eval_rec(rec).map_err(ScriptError::panic)?;
+                    let mut tv = TypeValidator::new();
+                    scope.types.insert(&rec.name, tv.eval_rec(rec, &scope.types));
                 }
                 Statement::Union(def) => {
-                    scope.types.eval_union(def).map_err(ScriptError::panic)?;
+                    let mut tv = TypeValidator::new();
+                    scope.types.insert(&def.name, tv.eval_union(def, &scope.types));
                 }
                 Statement::Iteration {
                     ident,

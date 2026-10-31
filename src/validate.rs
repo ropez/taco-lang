@@ -19,7 +19,7 @@ use crate::{
     pattern_matching::{resolve_tuple_patterns, validate_patterns},
     script_type::{FunctionType, ScriptFunction, ScriptType, TupleItemType, TupleType},
     stdlib,
-    type_scope::{TypeDefinition, TypeScope, eval_params, eval_type_expr},
+    type_scope::{TypeDefinition, TypeScope, TypeValidator},
 };
 
 #[derive(Debug, Clone)]
@@ -272,7 +272,10 @@ impl Validator {
                     None => name.clone(),
                 };
 
-                let type_scope = scope.types.resolve_self_type(prefix)?;
+                let type_scope = scope.types.resolve_self_type(prefix).unwrap_or_else(|err| {
+                    self.emit_err(err);
+                    scope.types.with_self_type(ScriptType::Unknown)
+                });
                 let function = ScriptFunction {
                     function: self.eval_function_signature(fun, &type_scope)?,
                     source: Arc::clone(fun),
@@ -284,10 +287,18 @@ impl Validator {
                 scope.set_local(&ident, ScriptType::ScriptFunction(function));
             }
             Statement::Rec(rec) => {
-                scope.types.eval_rec(rec)?;
+                let mut tv = TypeValidator::new();
+                scope
+                    .types
+                    .insert(&rec.name, tv.eval_rec(rec, &scope.types));
+                self.collect_errors(tv);
             }
             Statement::Union(def) => {
-                scope.types.eval_union(def)?;
+                let mut tv = TypeValidator::new();
+                scope
+                    .types
+                    .insert(&def.name, tv.eval_union(def, &scope.types));
+                self.collect_errors(tv);
             }
             Statement::Iteration {
                 ident,
@@ -923,16 +934,18 @@ impl Validator {
     }
 
     fn eval_function_signature(
-        &self,
+        &mut self,
         fun: &Arc<Function>,
         type_scope: &TypeScope,
     ) -> TypeResult<Arc<FunctionType>> {
-        let params = eval_params(&fun.params, type_scope)?;
+        let mut tv = TypeValidator::new();
+        let params = tv.eval_params(&fun.params, type_scope);
         let declared_type = fun
             .type_expr
             .as_ref()
-            .map(|expr| eval_type_expr(expr, type_scope))
-            .transpose()?;
+            .map(|expr| tv.eval_type_expr(expr, type_scope));
+
+        self.collect_errors(tv);
 
         let ret = declared_type.unwrap_or(ScriptType::identity());
 
@@ -944,12 +957,15 @@ impl Validator {
         fun: &Arc<Function>,
         scope: &Scope,
     ) -> TypeResult<Arc<FunctionType>> {
-        let params = eval_params(&fun.params, &scope.types)?;
+        let mut tv = TypeValidator::new();
+        let params = tv.eval_params(&fun.params, &scope.types);
         let declared_type = fun
             .type_expr
             .as_ref()
-            .map(|expr| eval_type_expr(expr, &scope.types))
-            .transpose()?;
+            .map(|expr| tv.eval_type_expr(expr, &scope.types));
+
+        self.collect_errors(tv);
+
         let mut inner = scope.clone();
         for arg in params.items() {
             if let Some(name) = &arg.name {
@@ -1505,6 +1521,10 @@ impl Validator {
 
     fn emit_err(&mut self, err: TypeError) {
         self.errors.push(err);
+    }
+
+    fn collect_errors(&mut self, tv: TypeValidator) {
+        self.errors.extend(tv.errors);
     }
 }
 
