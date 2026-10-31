@@ -43,23 +43,27 @@ impl ParseError {
         Self::new(ParseErrorKind::ExpectedKind(kind))
     }
 
-    pub fn at(self, loc: impl Into<Option<Loc>>) -> Self {
+    pub(crate) fn at(self, loc: impl Into<Option<Loc>>) -> Self {
         Self {
             loc: self.loc.or(loc.into()),
             ..self
         }
     }
 
-    pub fn into_source_error(self, source: &str) -> Error {
-        let msg = match self.kind {
+    pub(crate) fn into_source_error(self, source: &str) -> Error {
+        let msg = self.message();
+
+        Error::new(msg, None, source, self.loc.unwrap_or(Loc::start()))
+    }
+
+    pub fn message(&self) -> String {
+        match &self.kind {
             ParseErrorKind::UnexpectedToken => String::from("Unexpected token"),
             ParseErrorKind::UnexpectedEndOfInput => String::from("Unexpected end of input"),
             ParseErrorKind::Expected(what) => format!("Expected {what}"),
             ParseErrorKind::ExpectedKind(kind) => format!("Expected to find {kind:?} here"),
             ParseErrorKind::InvalidNumber => String::from("Invalid numeric literal"),
-        };
-
-        Error::new(msg, None, source, self.loc.unwrap_or(Loc::start()))
+        }
     }
 }
 
@@ -193,7 +197,13 @@ impl TypeError {
     }
 
     pub(crate) fn into_source_error(self, source: &str) -> Error {
-        let msg = match self.kind.as_ref() {
+        let msg = self.message();
+
+        Error::new(msg, self.hint, source, self.loc.unwrap_or(Loc::start()))
+    }
+
+    pub fn message(&self) -> String {
+        match self.kind.as_ref() {
             TypeErrorKind::UndefinedReference(ident) => format!("Undefined reference: {ident}"),
             TypeErrorKind::TypeNotFound(ident) => format!("Type not found: {ident}"),
             TypeErrorKind::UndefinedMethod {
@@ -287,9 +297,7 @@ impl TypeError {
                 format!("Type not fully exhausted by patterns. Found {actual}")
             }
             TypeErrorKind::MatchHasNoArms => "Match expression has no arms".into(),
-        };
-
-        Error::new(msg, self.hint, source, self.loc.unwrap_or(Loc::start()))
+        }
     }
 }
 

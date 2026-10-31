@@ -1450,7 +1450,7 @@ impl Validator {
                 let types = vec![l.typ.clone(), r.typ.clone()];
                 let typ = self
                     .most_specific_type(&types)
-                    .unwrap_or(Src::new(ScriptType::identity(), Loc::new(0, 0)));
+                    .unwrap_or(Src::new(ScriptType::identity(), Loc::void()));
                 Some(ReturnType::explicit(typ))
             }
             (Some(typ), None) | (None, Some(typ)) if typ.is_explicit => Some(typ.into_opt()),
