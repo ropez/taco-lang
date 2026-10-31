@@ -140,15 +140,15 @@ pub struct ArgumentExpression {
 }
 
 impl ArgumentExpression {
-    pub fn new(name: Option<Src<Ident>>, expr: Src<Expression>) -> Self {
+    pub(crate) fn new(name: Option<Src<Ident>>, expr: Src<Expression>) -> Self {
         Self { name, expr }
     }
 
-    pub fn named(name: Src<Ident>, expr: Src<Expression>) -> Self {
+    pub(crate) fn named(name: Src<Ident>, expr: Src<Expression>) -> Self {
         Self::new(Some(name), expr)
     }
 
-    pub fn unnamed(expr: Src<Expression>) -> Self {
+    pub(crate) fn unnamed(expr: Src<Expression>) -> Self {
         Self::new(None, expr)
     }
 }

@@ -198,7 +198,7 @@ pub fn run_tests(src: &str) -> Result<TestStats, Error> {
     Ok(stats)
 }
 
-fn setup<O>(out: O) -> (Validator, Interpreter)
+pub fn setup<O>(out: O) -> (Validator, Interpreter)
 where
     O: Write + Send + Sync + 'static,
 {

@@ -10,8 +10,8 @@ type Result<T> = result::Result<T, ParseError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loc {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl Loc {
