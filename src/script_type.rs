@@ -316,8 +316,8 @@ impl FunctionType {
 
 #[derive(Debug)]
 pub struct RecType {
-    pub name: Ident,
-    pub params: TupleType,
+    pub(crate) name: Ident,
+    pub(crate) params: TupleType,
     pub(crate) attrs: TypeAttrs,
 }
 

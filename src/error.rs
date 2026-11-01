@@ -14,7 +14,7 @@ use crate::{
 #[derive(Clone)]
 pub struct ParseError {
     pub kind: ParseErrorKind,
-    pub loc: Option<Loc>,
+    pub(crate) loc: Option<Loc>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,7 +56,7 @@ impl ParseError {
         Error::new(msg, None, source, self.loc.unwrap_or(Loc::start()))
     }
 
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match &self.kind {
             ParseErrorKind::UnexpectedToken => String::from("Unexpected token"),
             ParseErrorKind::UnexpectedEndOfInput => String::from("Unexpected end of input"),
@@ -71,7 +71,7 @@ impl ParseError {
 pub struct TypeError {
     pub kind: Box<TypeErrorKind>,
     pub hint: Option<String>,
-    pub loc: Option<Loc>,
+    pub(crate) loc: Option<Loc>,
 }
 
 #[derive(Clone, Debug)]

@@ -10,8 +10,8 @@ type Result<T> = result::Result<T, ParseError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loc {
-    pub start: usize,
-    pub end: usize,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 impl Loc {
@@ -36,7 +36,7 @@ impl Loc {
 #[derive(Clone)]
 pub struct Src<T> {
     inner: T,
-    pub loc: Loc,
+    pub(crate) loc: Loc,
 }
 
 impl<T> Src<T>
@@ -64,7 +64,7 @@ where
 }
 
 impl<T> Src<T> {
-    pub fn new(expr: T, loc: Loc) -> Self {
+    pub(crate) fn new(expr: T, loc: Loc) -> Self {
         Self { inner: expr, loc }
     }
 }

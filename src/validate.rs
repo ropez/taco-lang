@@ -23,9 +23,9 @@ use crate::{
 };
 
 #[derive(Debug, Clone)]
-pub struct ArgumentExpressionType {
-    pub name: Option<Ident>,
-    pub value: Src<ScriptType>,
+pub(crate) struct ArgumentExpressionType {
+    pub(crate) name: Option<Ident>,
+    pub(crate) value: Src<ScriptType>,
 }
 
 impl Display for Src<Vec<ArgumentExpressionType>> {
@@ -34,7 +34,7 @@ impl Display for Src<Vec<ArgumentExpressionType>> {
     }
 }
 
-pub struct Scope {
+pub(crate) struct Scope {
     locals: HashMap<Ident, ScriptType>,
     lookup: HashMap<Ident, Loc>,
 
@@ -66,7 +66,7 @@ impl Clone for Scope {
 }
 
 impl Scope {
-    pub fn new(runtime: &Runtime) -> Self {
+    fn new(runtime: &Runtime) -> Self {
         Self {
             locals: runtime.global_types.clone(),
             lookup: Default::default(),
@@ -88,7 +88,7 @@ impl Scope {
         self.locals.get(name)
     }
 
-    pub fn lookup_local(&self, name: &Ident) -> Option<Src<ScriptType>> {
+    pub(crate) fn lookup_local(&self, name: &Ident) -> Option<Src<ScriptType>> {
         self.locals
             .get(name)
             .and_then(|t| self.lookup.get(name).map(|l| Src::new(t.clone(), *l)))
@@ -179,7 +179,7 @@ pub struct Validator {
 }
 
 impl Validator {
-    pub fn new(runtime: Runtime) -> Self {
+    pub(crate) fn new(runtime: Runtime) -> Self {
         Self {
             runtime,
             visited_blocks: Default::default(),
@@ -187,7 +187,7 @@ impl Validator {
         }
     }
 
-    pub fn global_scope(&self) -> Scope {
+    pub(crate) fn global_scope(&self) -> Scope {
         Scope::new(&self.runtime)
     }
 
@@ -223,7 +223,7 @@ impl Validator {
     }
 
     // XXX Not sure yet if we need ReturnType in LSP
-    pub fn eval_single_statement(&mut self, node: &Statement, scope: &mut Scope) -> TypeResult<()> {
+    pub(crate) fn eval_single_statement(&mut self, node: &Statement, scope: &mut Scope) -> TypeResult<()> {
         self.eval_statement(node, scope)?;
         Ok(())
     }
@@ -395,7 +395,7 @@ impl Validator {
         Ok(return_type)
     }
 
-    pub fn eval_expr(
+    pub(crate) fn eval_expr(
         &mut self,
         expr: &Src<Expression>,
         scope: &Scope,
@@ -811,7 +811,7 @@ impl Validator {
         .map_err(|err| err.at(expr.loc))
     }
 
-    pub fn eval_iteration_expr(
+    pub(crate) fn eval_iteration_expr(
         &mut self,
         assignee: &Src<Assignee>,
         iterable: &Src<Expression>,
@@ -1326,7 +1326,7 @@ impl Validator {
     // This must recursively traverse patterns like `(a, (b, (c, d))) = foo`
     // For tuple-to-tuple checking, like function calls, this recursion happens in
     // ScriptType::accepts
-    pub fn validate_assignment(
+    pub(crate) fn validate_assignment(
         &mut self,
         lhs: &Src<Assignee>,
         other: &ScriptType,
@@ -1404,7 +1404,7 @@ impl Validator {
         Ok(())
     }
 
-    pub fn eval_condition_expr(
+    pub(crate) fn eval_condition_expr(
         &mut self,
         cond: &Src<Expression>,
         scope: &Scope,
