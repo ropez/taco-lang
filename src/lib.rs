@@ -34,6 +34,12 @@ pub mod script_value;
 pub mod type_scope;
 pub mod validate;
 
+#[cfg(feature = "lsp")]
+pub mod server;
+
+#[cfg(feature = "lsp")]
+mod inspector;
+
 mod fmt;
 mod output_adapter;
 mod pattern_matching;

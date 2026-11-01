@@ -1,5 +1,7 @@
+use clap::{Parser, Subcommand};
 use std::{
-    env::{self, args},
+    env,
+    error::Error,
     ffi::OsString,
     fs,
     io::{self, stdout},
@@ -8,7 +10,7 @@ use std::{
 
 use taco::{TestError, TestStats, check_call, run_tests};
 
-// TODO Command line
+// Command line
 // Try to use subcommands, but default to "run" if no subcommand given.
 //
 // Possible subcommands:
@@ -18,20 +20,41 @@ use taco::{TestError, TestStats, check_call, run_tests};
 // - lint?
 // - interactive/repl?
 
-fn main() -> io::Result<()> {
-    let mut args = args().peekable();
-    args.next().expect("taco executable name");
+#[derive(Parser, Debug)]
+struct Args {
+    script: Option<String>,
 
-    let result = if args.next_if_eq("test").is_some() {
-        testing_main(args.next())?;
+    #[command(subcommand)]
+    command: Option<Command>,
+}
 
-        Ok(())
+#[derive(Subcommand, Debug)]
+enum Command {
+    Test,
+
+    #[cfg(feature = "lsp")]
+    Server,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = Args::parse();
+
+    let result = if let Some(command) = args.command {
+        match command {
+            Command::Test => {
+                testing_main(args.script)?;
+                Ok(())
+            }
+            #[cfg(feature = "lsp")]
+            Command::Server => {
+                use taco::server::server_main;
+
+                server_main()?;
+                return Ok(());
+            }
+        }
     } else {
-        let script = if let Some(script) = args.next() {
-            script
-        } else {
-            "main.tc".to_string()
-        };
+        let script = args.script.unwrap_or_else(|| "main.tc".to_string());
 
         let src = fs::read_to_string(script)?;
         check_call(&src, stdout())

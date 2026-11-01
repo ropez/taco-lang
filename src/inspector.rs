@@ -1,4 +1,4 @@
-use taco::{
+use crate::{
     ident::Ident,
     lexer::{Loc, Src},
     parser::{CallExpression, Expression, Statement},

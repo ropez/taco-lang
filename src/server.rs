@@ -1,3 +1,4 @@
+use crate::{error::ParseErrorKind, lexer::Loc, parser::Parser, setup, validate::Validator};
 use lsp_server::{Connection, Message, Request, Response, ResponseError};
 use lsp_types::{
     ClientCapabilities, Diagnostic, DiagnosticOptions, DiagnosticServerCapabilities,
@@ -10,21 +11,11 @@ use lsp_types::{
     TextDocumentSyncKind, TypeDefinitionProviderCapability, UnchangedDocumentDiagnosticReport, Uri,
 };
 use serde_json::Value;
-use std::collections::HashMap;
-use std::error::Error;
-use std::fmt;
-use std::io::stderr;
-use std::sync::RwLock;
-use taco::parser::Parser;
-use taco::setup;
-use taco::validate::Validator;
-use taco::{error::ParseErrorKind, lexer::Loc};
+use std::{collections::HashMap, error::Error, fmt, io::stderr, sync::RwLock};
 
 use crate::inspector::{Inspector, Reference};
 
-mod inspector;
-
-fn main() -> Result<(), Box<dyn Error>> {
+pub fn server_main() -> Result<(), Box<dyn Error>> {
     let (connection, io_threads) = Connection::stdio();
 
     // Run the server
@@ -206,6 +197,8 @@ fn handle_request(
                     }
                 }
             }
+
+            eprintln!("{report:?}");
 
             serde_json::to_value(DocumentDiagnosticReport::Full(
                 RelatedFullDocumentDiagnosticReport {
