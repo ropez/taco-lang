@@ -183,17 +183,16 @@ impl Interpreter {
                         .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 }
                 Statement::Iteration {
-                    ident,
+                    assignee,
                     iterable,
                     body,
                 } => {
-                    let ident = ident.as_ref();
                     let value = self.eval_expr(iterable, &scope)?;
                     match value {
                         ScriptValue::List(ref list) => {
                             for item in list.items() {
                                 let mut scope = scope.clone();
-                                scope.set_local(ident, item.clone());
+                                eval_assignment(assignee, &item, &mut scope.locals);
                                 match self.execute_block(body, scope)? {
                                     Completion::ExplicitReturn(val) => {
                                         return Ok(Completion::ExplicitReturn(val));
@@ -206,7 +205,7 @@ impl Interpreter {
                         ScriptValue::Range(lhs, rhs) => {
                             for v in lhs..=rhs {
                                 let mut scope = scope.clone();
-                                scope.set_local(ident, ScriptValue::Int(v));
+                                eval_assignment(assignee, &ScriptValue::Int(v), &mut scope.locals);
                                 match self.execute_block(body, scope)? {
                                     Completion::ExplicitReturn(val) => {
                                         return Ok(Completion::ExplicitReturn(val));
@@ -224,7 +223,7 @@ impl Interpreter {
                                     .map_err(|err| err.at(iterable.loc))?
                                 {
                                     let mut scope = scope.clone();
-                                    scope.set_local(ident, v);
+                                    eval_assignment(assignee, &v, &mut scope.locals);
                                     if let Completion::ExplicitReturn(val) =
                                         self.execute_block(body, scope)?
                                     {

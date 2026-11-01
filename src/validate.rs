@@ -275,11 +275,11 @@ impl Validator {
                 self.collect_errors(tv);
             }
             Statement::Iteration {
-                ident,
+                assignee,
                 iterable,
                 body,
             } => {
-                let inner_scope = self.eval_iteration_expr(ident, iterable, scope);
+                let inner_scope = self.eval_iteration_expr(assignee, iterable, scope);
 
                 self.validate_block(body, inner_scope);
             }
@@ -813,7 +813,7 @@ impl Validator {
 
     pub fn eval_iteration_expr(
         &mut self,
-        ident: &Src<Ident>,
+        assignee: &Src<Assignee>,
         iterable: &Src<Expression>,
         scope: &Scope,
     ) -> Scope {
@@ -850,8 +850,7 @@ impl Validator {
 
         let mut inner_scope = scope.clone();
 
-        // XXX FIXME 'ident' must be Src
-        inner_scope.set_local(ident.as_ref(), typ, ident.loc);
+        self.validate_assignment(assignee, &typ, &mut inner_scope);
 
         inner_scope
     }

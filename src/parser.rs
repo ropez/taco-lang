@@ -26,7 +26,7 @@ pub enum Statement {
     },
 
     Iteration {
-        ident: Src<Ident>,
+        assignee: Src<Assignee>,
         iterable: Src<Expression>,
         body: Vec<Statement>,
     },
@@ -480,7 +480,8 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::For => {
                     self.expect_kind(TokenKind::For)?;
-                    let ident = self.expect_ident()?;
+                    let assignee = self.parse_assignee()?;
+
                     self.expect_kind(TokenKind::In)?;
                     let iterable = self.parse_expression(0)?;
                     let body = self.parse_block(false)?;
@@ -488,7 +489,7 @@ impl<'a> Parser<'a> {
                     self.expect_end_of_line()?;
 
                     ast.push(Statement::Iteration {
-                        ident,
+                        assignee,
                         iterable,
                         body,
                     });

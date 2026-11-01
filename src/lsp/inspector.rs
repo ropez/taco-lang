@@ -97,12 +97,12 @@ impl Inspector {
                         .and_then(|body| self.inspect_block(body, scope.clone()))
                 })
             }
-            Statement::Iteration { ident, iterable, body } => {
+            Statement::Iteration { assignee, iterable, body } => {
                 if let Some(reference) = self.inspect_expr(iterable, scope) {
                     return Some(reference);
                 }
 
-                let inner_scope = self.validator.eval_iteration_expr(ident, iterable, scope);
+                let inner_scope = self.validator.eval_iteration_expr(assignee, iterable, scope);
 
                 self.inspect_block(body, inner_scope)
             }
