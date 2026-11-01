@@ -2,9 +2,12 @@ use lsp_server::{Connection, Message, Request, Response, ResponseError};
 use lsp_types::{
     ClientCapabilities, Diagnostic, DiagnosticOptions, DiagnosticServerCapabilities,
     DidChangeTextDocumentParams, DidOpenTextDocumentParams, DocumentDiagnosticParams,
-    DocumentDiagnosticReport, FullDocumentDiagnosticReport, InitializeParams, InitializeResult,
-    Position, Range, RelatedFullDocumentDiagnosticReport, ServerCapabilities, ServerInfo,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    DocumentDiagnosticReport, FullDocumentDiagnosticReport, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+    InitializeParams, InitializeResult, Location, MarkedString, OneOf, Position, Range,
+    RelatedFullDocumentDiagnosticReport, ServerCapabilities, ServerInfo,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TypeDefinitionProviderCapability, Uri,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -16,6 +19,10 @@ use taco::lexer::Loc;
 use taco::parser::Parser;
 use taco::setup;
 use taco::validate::Validator;
+
+use crate::inspector::{Inspector, Reference};
+
+mod inspector;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (connection, io_threads) = Connection::stdio();
@@ -29,9 +36,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let initialize_data = serde_json::to_value(InitializeResult {
         capabilities: ServerCapabilities {
             text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
+            type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+            definition_provider: Some(OneOf::Left(true)),
             diagnostic_provider: Some(DiagnosticServerCapabilities::Options(
                 DiagnosticOptions::default(),
             )),
+            hover_provider: Some(HoverProviderCapability::Simple(true)),
 
             ..ServerCapabilities::default()
         },
@@ -161,7 +171,7 @@ fn handle_request(
             let mut report = FullDocumentDiagnosticReport::default();
             match parser.parse() {
                 Err(err) => {
-                    let range = err.loc.map(|loc| locate_error(&ctx.text, loc));
+                    let range = err.loc.map(|loc| loc_to_range(&ctx.text, loc));
                     if let Some(range) = range {
                         report
                             .items
@@ -174,7 +184,7 @@ fn handle_request(
                     for err in errors {
                         let range = err
                             .loc
-                            .map(|loc| locate_error(&ctx.text, loc))
+                            .map(|loc| loc_to_range(&ctx.text, loc))
                             .unwrap_or_else(Range::default);
 
                         report
@@ -192,36 +202,109 @@ fn handle_request(
             ))?
         }
 
+        "textDocument/definition" => {
+            let params: GotoDefinitionParams = serde_json::from_value(req.params)?;
+            let params = params.text_document_position_params;
+
+            if let Some((range, _)) = inspect(state, &params)? {
+                serde_json::to_value(GotoDefinitionResponse::Scalar(Location {
+                    uri: params.text_document.uri, // Can be a different file in most languages
+                    range,
+                }))?
+            } else {
+                Value::Null
+            }
+        }
+
+        "textDocument/hover" => {
+            let params: HoverParams = serde_json::from_value(req.params)?;
+            let params = params.text_document_position_params;
+
+            if let Some((range, reference)) = inspect(state, &params)? {
+
+                // XXX Need some kind of escaping here, e.g. '[int]' becomes 'int'
+                let content = format!(
+                    "{}: `{}`\n\nDefined at: line {}, col {}",
+                    reference.name, reference.script_type, range.start.line, range.start.character
+                );
+
+                serde_json::to_value(Hover {
+                    contents: HoverContents::Scalar(MarkedString::String(content.to_string())),
+                    range: None, // XXX Is this the reference or the referee?
+                })?
+            } else {
+                Value::Null
+            }
+        }
         _ => Value::Null,
     };
 
     Ok(response)
 }
 
-fn locate_error(source: &str, loc: Loc) -> Range {
+fn inspect(
+    state: &RwLock<HashMap<Uri, DocumentContext>>,
+    params: &TextDocumentPositionParams,
+) -> Result<Option<(Range, Reference)>, Box<dyn Error>> {
+    let s = state.read().map_err(|_| ServerError::new("Conflict"))?;
+
+    let ctx = s
+        .get(&params.text_document.uri)
+        .ok_or_else(|| ServerError::new("Document context missing"))?;
+
+    let Some(offset) = pos_to_offset(&ctx.text, params.position) else {
+        return Ok(None);
+    };
+
+    let Ok(ast) = Parser::new(&ctx.text).parse() else {
+        return Ok(None);
+    };
+
+    let runtime = setup(stderr());
+    let mut inspector = Inspector::new(runtime, offset);
+
+    Ok(inspector
+        .inspect(&ast)
+        .map(|reference| (loc_to_range(&ctx.text, reference.loc), reference)))
+}
+
+fn pos_to_offset(source: &str, pos: Position) -> Option<usize> {
+    let mut o: usize = 0;
+    for (n, line) in source.lines().enumerate() {
+        if n == usize::try_from(pos.line).ok()? {
+            return Some(o + usize::try_from(pos.character).ok()?);
+        }
+
+        o = o + line.len() + 1;
+    }
+
+    None
+}
+
+fn offset_to_pos(source: &str, offset: usize) -> Position {
     let mut start = Position {
         line: 0,
         character: 0,
     };
-    let mut end = Position {
-        line: 0,
-        character: 0,
-    };
 
-    // XXX Support multi-line
     let mut pos = 0;
     for (n, line) in source.lines().enumerate() {
-        if loc.start >= pos && loc.start <= pos + line.len() && loc.end <= pos + line.len() {
+        if offset >= pos && offset <= pos + line.len() {
             start.line = n as u32;
-            start.character = (loc.start - pos) as u32;
-            end.line = n as u32;
-            end.character = (loc.end - pos) as u32;
+            start.character = (offset - pos) as u32;
         }
 
         pos = pos + line.len() + 1;
     }
 
-    Range { start, end }
+    start
+}
+
+fn loc_to_range(source: &str, loc: Loc) -> Range {
+    Range {
+        start: offset_to_pos(source, loc.start),
+        end: offset_to_pos(source, loc.end),
+    }
 }
 
 #[derive(Debug, Clone)]

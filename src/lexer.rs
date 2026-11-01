@@ -27,6 +27,10 @@ impl Loc {
     pub fn new(start: usize, end: usize) -> Self {
         Self { start, end }
     }
+
+    pub fn contains(&self, pos: usize) -> bool {
+        self.start <= pos && self.end > pos
+    }
 }
 
 #[derive(Clone)]
@@ -60,7 +64,7 @@ where
 }
 
 impl<T> Src<T> {
-    pub(crate) fn new(expr: T, loc: Loc) -> Self {
+    pub fn new(expr: T, loc: Loc) -> Self {
         Self { inner: expr, loc }
     }
 }

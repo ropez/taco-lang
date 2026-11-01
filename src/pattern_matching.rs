@@ -12,6 +12,10 @@ use crate::{
     script_type::{ScriptType, TupleType, UnionType},
 };
 
+
+// FIXME: Must use a similar mechanism like TypeValidator here, to collect errors.
+// Perhaps generalize, "Error Collector"
+
 // Validate patterns for a given expression type.
 //
 // Raise an error of patterns are invalid or duplicated. Return true if all possible patterns are
@@ -226,7 +230,7 @@ impl TypeSpace {
                 let var = def
                     .variants
                     .iter()
-                    .find(|v| v.name == *name)
+                    .find(|v| v.name == *name.as_ref())
                     .ok_or_else(|| TypeError::invalid_pattern(script_type.clone()))?;
 
                 let fields = if let (Some(params), Some(patterns)) = (&var.params, patterns) {
@@ -235,7 +239,7 @@ impl TypeSpace {
                     vec![]
                 };
                 let mut variants = HashMap::new();
-                variants.insert(name.clone(), fields);
+                variants.insert(name.cloned(), fields);
 
                 Ok(Self::Union(variants))
             }

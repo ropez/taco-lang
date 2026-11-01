@@ -24,14 +24,14 @@ pub enum TypeDefinition {
 }
 
 #[derive(Clone)]
-pub(crate) struct TypeScope {
+pub struct TypeScope {
     types: HashMap<Ident, TypeDefinition>,
     expected_type: Option<ScriptType>,
     self_type: Option<ScriptType>,
 }
 
 impl TypeScope {
-    pub(crate) fn new(types: HashMap<Ident, TypeDefinition>) -> Self {
+    pub fn new(types: HashMap<Ident, TypeDefinition>) -> Self {
         Self {
             types,
             expected_type: None,
@@ -105,7 +105,7 @@ impl TypeValidator {
 
     pub(crate) fn eval_rec(&mut self, rec: &Record, scope: &TypeScope) -> TypeDefinition {
         let rec_type = RecType::new_with_attrs(
-            &rec.name,
+            rec.name.as_ref(),
             self.eval_params(&rec.params, scope),
             self.eval_type_attrs(&rec.attrs),
         );
@@ -119,14 +119,14 @@ impl TypeValidator {
         scope: &TypeScope,
     ) -> TypeDefinition {
         let union_type = UnionType::new_with_attrs(
-            &def.name,
+            def.name.as_ref(),
             def.variants
                 .iter()
                 .map(|v| {
                     let params = v.params.as_ref().map(|p| self.eval_params(p, scope));
 
                     UnionVariantType::new_with_attrs(
-                        &v.name,
+                        v.name.as_ref(),
                         params,
                         self.eval_type_attrs(&v.attrs),
                     )
@@ -227,7 +227,7 @@ impl TypeValidator {
                 Some(typedef) => ScriptType::from(typedef),
                 None => {
                     self.errors.push(
-                        TypeError::new(TypeErrorKind::UndefinedReference(ident.clone()))
+                        TypeError::new(TypeErrorKind::UndefinedReference(ident.cloned()))
                             .at(type_expr.loc),
                     );
                     ScriptType::Unknown
@@ -268,7 +268,7 @@ impl TypeValidator {
                 });
 
                 TypeAttribute {
-                    name: expr.name.clone(),
+                    name: expr.name.cloned(),
                     args,
                 }
             })

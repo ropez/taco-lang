@@ -106,7 +106,7 @@ impl fmt::Debug for Scope {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Interpreter {
     runtime: Runtime,
 
@@ -151,7 +151,7 @@ impl Interpreter {
                     // XXX Tracking methods by name, which is incorrect if a type is redefined in an inner scope
                     let ident = match prefix {
                         Some(prefix) => Ident::qualified_name(prefix, name),
-                        None => name.clone(),
+                        None => name.cloned(),
                     };
 
                     let type_scope = scope
@@ -174,19 +174,20 @@ impl Interpreter {
                     let mut tv = TypeValidator::new();
                     scope
                         .types
-                        .insert(&rec.name, tv.eval_rec(rec, &scope.types));
+                        .insert(rec.name.as_ref(), tv.eval_rec(rec, &scope.types));
                 }
                 Statement::Union(def) => {
                     let mut tv = TypeValidator::new();
                     scope
                         .types
-                        .insert(&def.name, tv.eval_union(def, &scope.types));
+                        .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 }
                 Statement::Iteration {
                     ident,
                     iterable,
                     body,
                 } => {
+                    let ident = ident.as_ref();
                     let value = self.eval_expr(iterable, &scope)?;
                     match value {
                         ScriptValue::List(ref list) => {
@@ -427,8 +428,11 @@ impl Interpreter {
                         } else if let Some(method) = self.runtime.get_type_method(name) {
                             ScriptValue::NativeTypeMethodBound(method, typedef.clone())
                         } else if let TypeDefinition::UnionDefinition(v) = typedef {
-                            if let Some((index, variant)) =
-                                v.variants.iter().enumerate().find(|(_, v)| v.name == *name)
+                            if let Some((index, variant)) = v
+                                .variants
+                                .iter()
+                                .enumerate()
+                                .find(|(_, v)| v.name == *name.as_ref())
                             {
                                 if variant.params.is_none() {
                                     ScriptValue::Union {
@@ -443,7 +447,7 @@ impl Interpreter {
                                     }
                                 }
                             } else {
-                                panic!("Union variant not found: {name} in {prefix}");
+                                panic!("Union variant not found: {name:?} in {prefix:?}");
                             }
                         } else {
                             panic!("Unexpected expression {qualified_name}")
@@ -464,7 +468,7 @@ impl Interpreter {
                 let subject = self.eval_expr(subject, scope)?;
 
                 if let Some(tuple) = subject.as_tuple()
-                    && let Some(val) = tuple.get_named(key)
+                    && let Some(val) = tuple.get_named(key.as_ref())
                 {
                     return Ok(val.clone());
                 }
@@ -493,7 +497,7 @@ impl Interpreter {
                         }
                     }
 
-                    panic!("No such attribute {key} for {subject}");
+                    panic!("No such attribute {key:?} for {subject}");
                 }
             }
             Expression::Function(fun) => {
@@ -1062,7 +1066,7 @@ fn eval_assignment(lhs: &Assignee, rhs: &ScriptValue, scope: &mut HashMap<Ident,
     match (&lhs.name, &lhs.pattern) {
         (None, None) => {}
         (Some(name), None) => {
-            scope.insert(name.clone(), rhs.clone());
+            scope.insert(name.cloned(), rhs.clone());
         }
         (_, Some(pattern)) => match rhs {
             ScriptValue::Tuple(value) => eval_destructure(pattern, value, scope),
@@ -1076,7 +1080,7 @@ fn eval_assignment(lhs: &Assignee, rhs: &ScriptValue, scope: &mut HashMap<Ident,
 fn eval_destructure(lhs: &[Src<Assignee>], rhs: &Tuple, scope: &mut HashMap<Ident, ScriptValue>) {
     let mut args = rhs.iter_args();
     for par in lhs.iter() {
-        if let Some(arg) = args.resolve(par.name.as_ref()) {
+        if let Some(arg) = args.resolve(par.name.as_ref().map(Src::as_ref)) {
             eval_assignment(par, &arg, scope);
         } else {
             panic!("Missing argument");
@@ -1174,7 +1178,8 @@ fn eval_match_pattern(
                     }
                 } else {
                     Err(ScriptError::panic(format!(
-                        "Union variant not found: {name} in {}",
+                        "Union variant not found: {} in {}",
+                        name.as_ref(),
                         resolved_def.name
                     )))
                 }

@@ -10,12 +10,12 @@ use crate::{
 
 #[derive(Clone, Default)]
 pub struct Runtime {
-    pub(crate) types: HashMap<Ident, TypeDefinition>,
-    pub(crate) global_types: HashMap<Ident, ScriptType>,
-    pub(crate) global_values: HashMap<Ident, ScriptValue>,
+    pub types: HashMap<Ident, TypeDefinition>,
+    pub global_types: HashMap<Ident, ScriptType>,
+    pub global_values: HashMap<Ident, ScriptValue>,
 
-    pub(crate) methods: HashMap<(Ident, Ident), NativeMethodRef>,
-    pub(crate) type_methods: HashMap<Ident, NativeTypeMethodRef>,
+    pub methods: HashMap<(Ident, Ident), NativeMethodRef>,
+    pub type_methods: HashMap<Ident, NativeTypeMethodRef>,
 }
 
 impl Runtime {

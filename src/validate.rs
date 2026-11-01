@@ -34,8 +34,9 @@ impl Display for Src<Vec<ArgumentExpressionType>> {
     }
 }
 
-pub(crate) struct Scope {
+pub struct Scope {
     locals: HashMap<Ident, ScriptType>,
+    lookup: HashMap<Ident, Loc>,
 
     // Special case for functions declared in the current scope.
     //
@@ -55,6 +56,7 @@ impl Clone for Scope {
     fn clone(&self) -> Self {
         Self {
             locals: self.locals.clone(),
+            lookup: self.lookup.clone(),
             types: self.types.clone(),
             allowed_return_type: self.allowed_return_type.clone(),
             arguments: self.arguments.clone(),
@@ -64,9 +66,10 @@ impl Clone for Scope {
 }
 
 impl Scope {
-    fn new(runtime: &Runtime) -> Self {
+    pub fn new(runtime: &Runtime) -> Self {
         Self {
             locals: runtime.global_types.clone(),
+            lookup: Default::default(),
             local_functions: Default::default(),
             types: TypeScope::new(runtime.types.clone()),
             allowed_return_type: None,
@@ -85,11 +88,19 @@ impl Scope {
         self.locals.get(name)
     }
 
-    fn set_local(&mut self, name: impl Into<Ident>, value: ScriptType) {
+    pub fn lookup_local(&self, name: &Ident) -> Option<Src<ScriptType>> {
+        self.locals
+            .get(name)
+            .and_then(|t| self.lookup.get(name).map(|l| Src::new(t.clone(), *l)))
+    }
+
+    // XXX Maybe this should simple take Src<Ident>
+    fn set_local(&mut self, name: impl Into<Ident>, value: ScriptType, loc: Loc) {
         let name = name.into();
         // Make sure we never assign a type to '_'
         if name.as_str() != "_" {
-            self.locals.insert(name, value);
+            self.locals.insert(name.clone(), value);
+            self.lookup.insert(name, loc);
         }
     }
 
@@ -104,9 +115,10 @@ impl Scope {
         handle.insert(name.into(), fun);
     }
 
-    fn capture(&self) -> Scope {
+    pub fn capture(&self) -> Scope {
         Self {
             locals: self.locals.clone(),
+            lookup: self.lookup.clone(),
             types: self.types.clone(),
             local_functions: self.local_functions.clone(),
             arguments: Default::default(),
@@ -153,7 +165,6 @@ impl ReturnType {
     }
 }
 
-#[derive(Default)]
 pub struct Validator {
     runtime: Runtime,
 
@@ -176,8 +187,12 @@ impl Validator {
         }
     }
 
+    pub fn global_scope(&self) -> Scope {
+        Scope::new(&self.runtime)
+    }
+
     pub fn validate(&mut self, ast: &[Statement]) -> Vec<TypeError> {
-        self.validate_block(ast, Scope::new(&self.runtime));
+        self.validate_block(ast, self.global_scope());
         self.errors.clone()
     }
 
@@ -207,6 +222,12 @@ impl Validator {
         }
     }
 
+    // XXX Not sure yet if we need ReturnType in LSP
+    pub fn eval_single_statement(&mut self, node: &Statement, scope: &mut Scope) -> TypeResult<()> {
+        self.eval_statement(node, scope)?;
+        Ok(())
+    }
+
     fn eval_statement(
         &mut self,
         node: &Statement,
@@ -222,7 +243,7 @@ impl Validator {
             Statement::FunctionDefinition { prefix, name, fun } => {
                 let ident = match prefix {
                     Some(prefix) => Ident::qualified_name(prefix, name),
-                    None => name.clone(),
+                    None => name.cloned(),
                 };
 
                 let type_scope = scope.types.resolve_self_type(prefix).unwrap_or_else(|err| {
@@ -237,20 +258,20 @@ impl Validator {
                 };
 
                 scope.track_local_function(&ident, function.clone());
-                scope.set_local(&ident, ScriptType::ScriptFunction(function));
+                scope.set_local(&ident, ScriptType::ScriptFunction(function), name.loc);
             }
             Statement::Rec(rec) => {
                 let mut tv = TypeValidator::new();
                 scope
                     .types
-                    .insert(&rec.name, tv.eval_rec(rec, &scope.types));
+                    .insert(rec.name.as_ref(), tv.eval_rec(rec, &scope.types));
                 self.collect_errors(tv);
             }
             Statement::Union(def) => {
                 let mut tv = TypeValidator::new();
                 scope
                     .types
-                    .insert(&def.name, tv.eval_union(def, &scope.types));
+                    .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 self.collect_errors(tv);
             }
             Statement::Iteration {
@@ -258,41 +279,9 @@ impl Validator {
                 iterable,
                 body,
             } => {
-                let iterable_typ = self.validate_expr(iterable, scope)?;
+                let inner_scope = self.eval_iteration_expr(ident, iterable, scope);
 
-                match iterable_typ {
-                    ScriptType::EmptyList => {
-                        self.emit_err(TypeError::new(TypeErrorKind::EmptyList).at(iterable.loc));
-                    }
-                    ScriptType::List(inner) => {
-                        let mut inner_scope = scope.clone();
-                        inner_scope.set_local(ident, *inner);
-                        self.validate_block(body, inner_scope);
-                    }
-                    ScriptType::Range => {
-                        let mut inner_scope = scope.clone();
-                        inner_scope.set_local(ident, ScriptType::Int);
-                        self.validate_block(body, inner_scope);
-                    }
-                    ScriptType::Native(ref ext) => {
-                        if let Some(inner) = ext.as_readable() {
-                            let mut inner_scope = scope.clone();
-                            inner_scope.set_local(ident, inner);
-                            self.validate_block(body, inner_scope);
-                        } else {
-                            self.emit_err(
-                                TypeError::new(TypeErrorKind::InvalidIterable(iterable_typ))
-                                    .at(iterable.loc),
-                            );
-                        }
-                    }
-                    _ => {
-                        self.emit_err(
-                            TypeError::new(TypeErrorKind::InvalidIterable(iterable_typ))
-                                .at(iterable.loc),
-                        );
-                    }
-                }
+                self.validate_block(body, inner_scope);
             }
             Statement::While { cond, body } => {
                 let inner_scope = self.eval_condition_expr(cond, scope)?;
@@ -406,7 +395,11 @@ impl Validator {
         Ok(return_type)
     }
 
-    fn eval_expr(&mut self, expr: &Src<Expression>, scope: &Scope) -> TypeResult<Src<ScriptType>> {
+    pub fn eval_expr(
+        &mut self,
+        expr: &Src<Expression>,
+        scope: &Scope,
+    ) -> TypeResult<Src<ScriptType>> {
         let typ = self.validate_expr(expr, scope)?;
         Ok(Src::new(typ, expr.loc))
     }
@@ -522,7 +515,7 @@ impl Validator {
                             self.emit_err(
                                 TypeError::new(TypeErrorKind::UndefinedVariant {
                                     type_name: def.name.clone(),
-                                    variant_name: name.clone(),
+                                    variant_name: name.cloned(),
                                 })
                                 .at(expr.loc),
                             );
@@ -535,7 +528,7 @@ impl Validator {
                         self.emit_err(
                             TypeError::new(TypeErrorKind::UndefinedMethod {
                                 type_name: prefix.clone(),
-                                method_name: name.clone(),
+                                method_name: name.cloned(),
                             })
                             .at(expr.loc),
                         );
@@ -559,7 +552,7 @@ impl Validator {
             Expression::Access { subject, key } => {
                 let subject = self.validate_expr(subject, scope)?;
                 if let Some(tuple) = subject.as_tuple()
-                    && let Some(item) = tuple.get_named(key)
+                    && let Some(item) = tuple.get_named(key.as_ref())
                 {
                     return Ok(item.clone());
                 }
@@ -596,7 +589,7 @@ impl Validator {
                     self.emit_err(
                         TypeError::new(TypeErrorKind::UndefinedAttribute {
                             subject,
-                            attr_name: key.clone(),
+                            attr_name: key.cloned(),
                         })
                         .at(expr.loc),
                     );
@@ -818,6 +811,51 @@ impl Validator {
         .map_err(|err| err.at(expr.loc))
     }
 
+    pub fn eval_iteration_expr(
+        &mut self,
+        ident: &Src<Ident>,
+        iterable: &Src<Expression>,
+        scope: &Scope,
+    ) -> Scope {
+        let iterable_typ = self
+            .validate_expr(iterable, scope)
+            .unwrap_or(ScriptType::Unknown);
+
+        let typ = match iterable_typ {
+            ScriptType::EmptyList => {
+                self.emit_err(TypeError::new(TypeErrorKind::EmptyList).at(iterable.loc));
+                ScriptType::Unknown
+            }
+            ScriptType::List(inner) => ScriptType::clone(&inner),
+            ScriptType::Range => ScriptType::Int,
+            ScriptType::Native(ref ext) => {
+                if let Some(inner) = ext.as_readable() {
+                    inner
+                } else {
+                    self.emit_err(
+                        TypeError::new(TypeErrorKind::InvalidIterable(iterable_typ))
+                            .at(iterable.loc),
+                    );
+                    ScriptType::Unknown
+                }
+            }
+            ScriptType::Unknown => ScriptType::Unknown, // Avoid double error
+            _ => {
+                self.emit_err(
+                    TypeError::new(TypeErrorKind::InvalidIterable(iterable_typ)).at(iterable.loc),
+                );
+                ScriptType::Unknown
+            }
+        };
+
+        let mut inner_scope = scope.clone();
+
+        // XXX FIXME 'ident' must be Src
+        inner_scope.set_local(ident.as_ref(), typ, ident.loc);
+
+        inner_scope
+    }
+
     fn eval_question(&mut self, expr_type: ScriptType, loc: Loc, scope: &Scope) -> ScriptType {
         match expr_type {
             ScriptType::Opt(inner) => {
@@ -917,9 +955,11 @@ impl Validator {
         self.collect_errors(tv);
 
         let mut inner = scope.clone();
-        for arg in params.items() {
-            if let Some(name) = &arg.name {
-                inner.set_local(name, arg.value.clone());
+        for par in params.items() {
+            if let Some(name) = &par.name {
+                // XXX FIXME 'par.name' must be Src
+                let loc = Loc::void();
+                inner.set_local(name, par.value.clone(), loc);
             }
         }
         inner.arguments = params.clone();
@@ -971,13 +1011,17 @@ impl Validator {
             let functions = fun.captured_scope.local_functions.read_blocking();
 
             for (name, f) in functions.iter() {
-                inner.set_local(name, ScriptType::ScriptFunction(f.clone()));
+                // XXX FIXME 'function.name' must be Src
+                let loc = Loc::void();
+                inner.set_local(name, ScriptType::ScriptFunction(f.clone()), loc);
             }
         }
 
-        for arg in fun.function.params.items() {
-            if let Some(name) = &arg.name {
-                inner.set_local(name, arg.value.clone());
+        for par in fun.function.params.items() {
+            if let Some(name) = &par.name {
+                // XXX FIXME 'par.name' must be Src
+                let loc = Loc::void();
+                inner.set_local(name, par.value.clone(), loc);
             }
         }
         inner.arguments = fun.function.params.clone();
@@ -1287,10 +1331,15 @@ impl Validator {
     // This must recursively traverse patterns like `(a, (b, (c, d))) = foo`
     // For tuple-to-tuple checking, like function calls, this recursion happens in
     // ScriptType::accepts
-    fn validate_assignment(&mut self, lhs: &Src<Assignee>, other: &ScriptType, scope: &mut Scope) {
+    pub fn validate_assignment(
+        &mut self,
+        lhs: &Src<Assignee>,
+        other: &ScriptType,
+        scope: &mut Scope,
+    ) {
         match (&lhs.name, &lhs.pattern) {
             (None, None) => {}
-            (Some(name), None) => scope.set_local(name, other.clone()),
+            (Some(name), None) => scope.set_local(name.as_ref(), other.clone(), name.loc),
             (_, Some(pattern)) => match other {
                 ScriptType::Tuple(tuple) => {
                     self.validate_destruction(pattern, lhs.loc, tuple, scope)
@@ -1318,14 +1367,16 @@ impl Validator {
         let mut args = other.iter_args();
 
         for assignee in lhs.iter() {
-            let opt_item = args.resolve(assignee.name.as_ref());
+            let opt_item = args.resolve(assignee.name.as_ref().map(Src::as_ref));
+
+            // XXX Should assign all to Unknown on errors!
 
             if let Some(item) = &opt_item {
                 self.validate_assignment(assignee, item, scope);
             } else {
                 self.emit_err(
                     TypeError::new(TypeErrorKind::MissingDestructureArgument {
-                        name: assignee.name.clone(),
+                        name: assignee.name.as_ref().map(Src::cloned),
                         actual: other.clone(),
                     })
                     .at(assignee.loc),
@@ -1358,7 +1409,11 @@ impl Validator {
         Ok(())
     }
 
-    fn eval_condition_expr(&mut self, cond: &Src<Expression>, scope: &Scope) -> TypeResult<Scope> {
+    pub fn eval_condition_expr(
+        &mut self,
+        cond: &Src<Expression>,
+        scope: &Scope,
+    ) -> TypeResult<Scope> {
         let mut inner_scope = scope.clone();
 
         // Handle Matches variant specifically here, because validate_expr doesn't have any
@@ -1429,7 +1484,7 @@ impl Validator {
     ) -> TypeResult<()> {
         match pattern.as_ref() {
             MatchPattern::Assignee(name) => {
-                scope.set_local(name, expr_type.flatten().clone());
+                scope.set_local(name, expr_type.flatten().clone(), pattern.loc);
             }
             MatchPattern::FallibleOk(ok_pattern) => {
                 let (ok_type, _) = expr_type.as_fallible()?;
@@ -1451,7 +1506,7 @@ impl Validator {
                     e.find_variant(name).ok_or_else(|| {
                         TypeError::new(TypeErrorKind::UndefinedVariant {
                             type_name: e.name.clone(),
-                            variant_name: name.clone(),
+                            variant_name: name.cloned(),
                         })
                         .at(pattern.loc)
                     })?

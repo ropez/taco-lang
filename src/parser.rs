@@ -21,12 +21,12 @@ pub enum Statement {
 
     FunctionDefinition {
         prefix: Option<Src<Ident>>,
-        name: Ident,
+        name: Src<Ident>,
         fun: Arc<Function>,
     },
 
     Iteration {
-        ident: Ident,
+        ident: Src<Ident>,
         iterable: Src<Expression>,
         body: Vec<Statement>,
     },
@@ -74,7 +74,7 @@ pub enum Statement {
 #[derive(Debug)]
 pub enum Expression {
     Ref(Ident),
-    PrefixedName(Ident, Ident),
+    PrefixedName(Ident, Src<Ident>),
     Literal(Literal),
     Arguments,
     String(Vec<Src<Expression>>),
@@ -112,7 +112,7 @@ pub enum Expression {
     },
     Access {
         subject: Box<Src<Expression>>,
-        key: Ident,
+        key: Src<Ident>,
     },
 
     Function(Arc<Function>),
@@ -135,8 +135,8 @@ pub enum Literal {
 
 #[derive(Debug)]
 pub struct ArgumentExpression {
-    pub(crate) name: Option<Src<Ident>>,
-    pub(crate) expr: Src<Expression>, // Src outside?
+    pub name: Option<Src<Ident>>,
+    pub expr: Src<Expression>, // Src outside?
 }
 
 impl ArgumentExpression {
@@ -171,13 +171,13 @@ pub enum TypeExpression {
     Tuple(Vec<ParamExpression>),
     Opt(Box<Src<TypeExpression>>),
     Fallible(Box<Src<TypeExpression>>, Box<Src<TypeExpression>>),
-    TypeName(Ident),
+    TypeName(Src<Ident>),
     SelfType,
     Infer,
 }
 
 impl TypeExpression {
-    pub(crate) fn from_ident(ident: Ident) -> Self {
+    pub(crate) fn from_ident(ident: Src<Ident>) -> Self {
         match ident.as_str() {
             "int" => Self::Int,
             "char" => Self::Char,
@@ -191,14 +191,14 @@ impl TypeExpression {
 
 #[derive(Debug)]
 pub struct Function {
-    pub(crate) params: Src<Vec<ParamExpression>>,
-    pub(crate) type_expr: Option<Src<TypeExpression>>,
-    pub(crate) body: Vec<Statement>,
+    pub params: Src<Vec<ParamExpression>>,
+    pub type_expr: Option<Src<TypeExpression>>,
+    pub body: Vec<Statement>,
 }
 
 #[derive(Debug)]
 pub struct Record {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) params: Src<Vec<ParamExpression>>,
     pub(crate) attrs: Vec<Src<AttributeExpression>>,
 }
@@ -212,39 +212,39 @@ pub struct ParamExpression {
 
 #[derive(Debug)]
 pub struct AttributeExpression {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) args: Option<Src<Vec<ArgumentExpression>>>,
 }
 
 #[derive(Debug)]
 pub struct UnionExpression {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) variants: Vec<VariantExpression>,
     pub(crate) attrs: Vec<Src<AttributeExpression>>,
 }
 
 #[derive(Debug)]
 pub struct VariantExpression {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) params: Option<Src<Vec<ParamExpression>>>,
     pub(crate) attrs: Vec<Src<AttributeExpression>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Assignee {
-    pub(crate) name: Option<Ident>,
-    pub(crate) pattern: Option<Vec<Src<Assignee>>>,
+    pub name: Option<Src<Ident>>,
+    pub pattern: Option<Vec<Src<Assignee>>>,
 }
 
 impl Assignee {
-    pub(crate) fn scalar(name: Ident) -> Self {
+    pub(crate) fn scalar(name: Src<Ident>) -> Self {
         Self {
             name: Some(name),
             pattern: None,
         }
     }
 
-    fn destructure(name: Option<Ident>, pattern: Vec<Src<Assignee>>) -> Self {
+    fn destructure(name: Option<Src<Ident>>, pattern: Vec<Src<Assignee>>) -> Self {
         Self {
             name,
             pattern: Some(pattern),
@@ -272,7 +272,7 @@ pub enum MatchPattern {
     // (prefix, name, assignee)
     //
     // XXX Feels like 'Assignee' is really just a subset of MatchPattern. Should reuse code!
-    Variant(Option<Ident>, Ident, Option<Vec<MatchPatternItem>>),
+    Variant(Option<Ident>, Src<Ident>, Option<Vec<MatchPatternItem>>),
 }
 
 #[derive(Debug, Clone)]
@@ -363,10 +363,10 @@ impl<'a> Parser<'a> {
                 TokenKind::Fun => {
                     self.expect_kind(TokenKind::Fun)?;
 
-                    let (name, loc) = self.expect_ident()?;
+                    let name = self.expect_ident()?;
                     let (prefix, name) = if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
-                        let (n, _) = self.expect_ident()?;
-                        (Some(Src::new(name, loc)), n)
+                        let n = self.expect_ident()?;
+                        (Some(name), n)
                     } else {
                         (None, name)
                     };
@@ -421,7 +421,7 @@ impl<'a> Parser<'a> {
                     if let Some(TokenKind::Assign) = self.iter.peek_nth_kind(1)? {
                         let token = self.expect_token()?;
                         self.expect_kind(TokenKind::Assign)?;
-                        let assignee = Assignee::scalar(name.clone());
+                        let assignee = Assignee::scalar(Src::new(name.clone(), token.loc));
                         let assignee = Src::new(assignee, token.loc);
                         let value = self.parse_expression(0)?;
                         ast.push(Statement::Assignment { assignee, value });
@@ -480,7 +480,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::For => {
                     self.expect_kind(TokenKind::For)?;
-                    let (ident, _) = self.expect_ident()?;
+                    let ident = self.expect_ident()?;
                     self.expect_kind(TokenKind::In)?;
                     let iterable = self.parse_expression(0)?;
                     let body = self.parse_block(false)?;
@@ -495,7 +495,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Rec => {
                     self.expect_kind(TokenKind::Rec)?;
-                    let (name, _) = self.expect_ident()?;
+                    let name = self.expect_ident()?;
                     let params = self.parse_params(false)?;
 
                     let mut attrs = Vec::new();
@@ -514,7 +514,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Union => {
                     self.expect_kind(TokenKind::Union)?;
-                    let (name, _) = self.expect_ident()?;
+                    let name = self.expect_ident()?;
                     let variants = self.parse_variants()?;
 
                     let mut attrs = Vec::new();
@@ -709,8 +709,8 @@ impl<'a> Parser<'a> {
             return Err(ParseError::expected("identifier").at(loc));
         }
         if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
-            let (name, l) = self.expect_ident()?;
-            let loc = wrap_locations(loc, l);
+            let name = self.expect_ident()?;
+            let loc = wrap_locations(loc, name.loc);
             let expr = Src::new(Expression::PrefixedName(ident, name), loc);
             self.parse_continuation(expr, bp)
         } else {
@@ -791,8 +791,8 @@ impl<'a> Parser<'a> {
                         lhs
                     } else {
                         self.expect_token()?;
-                        let (key, loc) = self.expect_ident()?;
-                        let loc = wrap_locations(lhs.loc, loc);
+                        let key = self.expect_ident()?;
+                        let loc = wrap_locations(lhs.loc, key.loc);
                         let expr = Src::new(
                             Expression::Access {
                                 subject: lhs.into(),
@@ -951,7 +951,7 @@ impl<'a> Parser<'a> {
                     let param = p.complete_param_expr(Some(name), type_expr)?;
                     Ok(param)
                 } else {
-                    let type_expr = Src::new(TypeExpression::from_ident(name), t.loc);
+                    let type_expr = Src::new(TypeExpression::from_ident(Src::new(name, t.loc)), t.loc);
                     let type_expr = p.parse_type_suffix(type_expr)?;
 
                     let param = p.complete_param_expr(None, type_expr)?;
@@ -988,7 +988,7 @@ impl<'a> Parser<'a> {
 
     fn try_parse_type_attr(&mut self) -> Result<Option<Src<AttributeExpression>>> {
         if let Some(t) = self.next_if_kind(&TokenKind::Alpha)? {
-            let (name, _) = self.expect_ident()?;
+            let name = self.expect_ident()?;
             if let Some(l) = self.next_if_kind(&TokenKind::LeftParen)? {
                 let args = self.parse_inner_args()?;
                 let e = self.expect_kind(TokenKind::RightParen)?;
@@ -1078,7 +1078,7 @@ impl<'a> Parser<'a> {
                 Src::new(MatchPattern::Tuple(pattern), loc)
             }
             TokenKind::DoubleColon => {
-                let (ident, e) = self.expect_ident()?;
+                let ident = self.expect_ident()?;
                 if let Some(TokenKind::LeftParen) = self.iter.peek_kind()? {
                     let pattern = self.parse_tuple_match_pattern()?;
                     let loc = wrap_locations(token.loc, pattern.loc);
@@ -1087,7 +1087,7 @@ impl<'a> Parser<'a> {
                         loc,
                     )
                 } else {
-                    let loc = wrap_locations(token.loc, e);
+                    let loc = wrap_locations(token.loc, ident.loc);
                     Src::new(MatchPattern::Variant(None, ident, None), loc)
                 }
             }
@@ -1106,7 +1106,7 @@ impl<'a> Parser<'a> {
         }
         if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
             let prefix = ident;
-            let (name, l) = self.expect_ident()?;
+            let name = self.expect_ident()?;
             let expr = if let Some(TokenKind::LeftParen) = self.iter.peek_kind()? {
                 let pattern = self.parse_tuple_match_pattern()?;
                 let loc = wrap_locations(loc, pattern.loc);
@@ -1115,7 +1115,7 @@ impl<'a> Parser<'a> {
                     loc,
                 )
             } else {
-                let loc = wrap_locations(loc, l);
+                let loc = wrap_locations(loc, name.loc);
                 Src::new(MatchPattern::Variant(Some(prefix), name, None), loc)
             };
             Ok(expr)
@@ -1159,7 +1159,7 @@ impl<'a> Parser<'a> {
         match self.peek_kind_or_error()? {
             TokenKind::Identifier(ident) => {
                 let token = self.expect_token()?;
-                let assignee = Assignee::scalar(ident.clone());
+                let assignee = Assignee::scalar(Src::new(ident.clone(), token.loc));
                 Ok(Src::new(assignee, token.loc))
             }
             TokenKind::LeftParen => self.parse_destructuring_pattern(None),
@@ -1167,20 +1167,20 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_destructuring_pattern(&mut self, name: Option<Ident>) -> Result<Src<Assignee>> {
+    fn parse_destructuring_pattern(&mut self, name: Option<Src<Ident>>) -> Result<Src<Assignee>> {
         let t = self.expect_kind(TokenKind::LeftParen)?;
         let pattern = self.parse_inner_list(TokenKind::RightParen, |p| {
             if let Some(TokenKind::LeftParen) = p.iter.peek_kind()? {
                 let assignee = p.parse_destructuring_pattern(None)?;
                 Ok(assignee)
             } else {
-                let (ident, loc) = p.expect_ident()?;
+                let ident = p.expect_ident()?;
                 if p.next_if_kind(&TokenKind::Colon)?.is_some() {
                     let assignee = p.parse_destructuring_pattern(Some(ident))?;
                     Ok(assignee)
                 } else {
-                    let assignee = Assignee::scalar(ident); // Discard if '_'
-                    let assignee = Src::new(assignee, loc);
+                    let assignee = Assignee::scalar(ident.clone()); // Discard if '_'
+                    let assignee = Src::new(assignee, ident.loc);
                     Ok(assignee)
                 }
             }
@@ -1195,7 +1195,7 @@ impl<'a> Parser<'a> {
     fn parse_variants(&mut self) -> Result<Vec<VariantExpression>> {
         self.expect_kind(TokenKind::LeftBrace)?;
         let variants = self.parse_inner_list(TokenKind::RightBrace, |p| {
-            let (name, _) = p.expect_ident()?;
+            let name = p.expect_ident()?;
 
             let params = if let Some(TokenKind::LeftParen) = p.iter.peek_kind()? {
                 let params = p.parse_params(false)?;
@@ -1259,8 +1259,8 @@ impl<'a> Parser<'a> {
             let expr = Src::new(kind, loc);
             self.parse_type_suffix(expr)
         } else {
-            let (raw, loc) = self.expect_ident()?;
-            let expr = Src::new(TypeExpression::from_ident(raw), loc);
+            let raw = self.expect_ident()?;
+            let expr = Src::new(TypeExpression::from_ident(raw.clone()), raw.loc);
             self.parse_type_suffix(expr)
         }
     }
@@ -1356,10 +1356,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn expect_ident(&mut self) -> Result<(Ident, Loc)> {
+    fn expect_ident(&mut self) -> Result<Src<Ident>> {
         let token = self.expect_token()?;
         match token.as_ref() {
-            TokenKind::Identifier(name) => Ok((name.clone(), token.loc)),
+            TokenKind::Identifier(name) => Ok(Src::new(name.clone(), token.loc)),
             _ => Err(ParseError::expected("identifier").at(token.loc)),
         }
     }
