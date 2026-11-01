@@ -51,7 +51,9 @@ impl Inspector {
         match node {
             Statement::Expression(expr) => self.inspect_expr(expr, scope),
             Statement::Assignment { value, .. } => self.inspect_expr(value, scope),
-            Statement::Return(expr) => expr.as_ref().and_then(|expr| self.inspect_expr(expr, scope)),
+            Statement::Return(expr) => expr
+                .as_ref()
+                .and_then(|expr| self.inspect_expr(expr, scope)),
             Statement::IfIn {
                 assignee,
                 value,
@@ -97,12 +99,18 @@ impl Inspector {
                         .and_then(|body| self.inspect_block(body, scope.clone()))
                 })
             }
-            Statement::Iteration { assignee, iterable, body } => {
+            Statement::Iteration {
+                assignee,
+                iterable,
+                body,
+            } => {
                 if let Some(reference) = self.inspect_expr(iterable, scope) {
                     return Some(reference);
                 }
 
-                let inner_scope = self.validator.eval_iteration_expr(assignee, iterable, scope);
+                let inner_scope = self
+                    .validator
+                    .eval_iteration_expr(assignee, iterable, scope);
 
                 self.inspect_block(body, inner_scope)
             }
@@ -136,16 +144,53 @@ impl Inspector {
 
         if self.is_inside(expr.loc) {
             match expr.as_ref() {
-                // This is what we're ultimately looking for!
                 Ref(ident) => scope.lookup_local(ident).map(|src| Reference {
                     name: Ident::clone(ident),
                     script_type: src.cloned(),
                     loc: src.loc,
                 }),
 
+                Access { subject, key } => {
+                    if let Some(reference) = self.inspect_expr(subject, scope) {
+                        return Some(reference);
+                    }
+
+                    let subject = self
+                        .validator
+                        .eval_expr(subject, scope)
+                        .map(Src::into_inner)
+                        .unwrap_or(ScriptType::Unknown);
+
+                    match subject {
+                        ScriptType::RecInstance(rec) => {
+                            return rec.params.lookup_named(key.as_ref()).map(|attr| Reference {
+                                name: Ident::qualified_name(&rec.name, key.as_ref()),
+                                script_type: attr.cloned(),
+                                loc: attr.loc,
+                            });
+                        }
+                        ScriptType::Tuple(tuple) => {
+                            return tuple.lookup_named(key.as_ref()).map(|attr| Reference {
+                                name: key.cloned(),
+                                script_type: attr.cloned(),
+                                loc: attr.loc,
+                            });
+                        }
+                        _ => (),
+                    }
+
+                    // if let Some(method) = self.runtime.lookup_type_method(&subject, key) {
+                    //     todo!()
+                    // }
+
+                    None
+                }
+
                 Call { subject, arguments } => self
                     .inspect_expr(subject, scope)
                     .or_else(|| self.inspect_arguments(arguments, scope)),
+
+                String(parts) => parts.iter().find_map(|expr| self.inspect_expr(expr, scope)),
 
                 Tuple(t) => {
                     if self.is_inside(t.loc) {
@@ -171,7 +216,8 @@ impl Inspector {
                 | Addition(lhs, rhs)
                 | Multiplication(lhs, rhs)
                 | Division(lhs, rhs)
-                | Modulo(lhs, rhs) => self
+                | Modulo(lhs, rhs)
+                | Range(lhs, rhs) => self
                     .inspect_expr(lhs, scope)
                     .or_else(|| self.inspect_expr(rhs, scope)),
 

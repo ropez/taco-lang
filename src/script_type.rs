@@ -4,6 +4,7 @@ use crate::{
     error::{TypeError, TypeErrorKind, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
+    lexer::{Loc, Src},
     native::{NativeFunctionRef, NativeMethodRef, NativeType, NativeTypeMethodRef, NativeTypeRef},
     parser::Function,
     script_value::Tuple,
@@ -315,8 +316,8 @@ impl FunctionType {
 
 #[derive(Debug)]
 pub struct RecType {
-    pub(crate) name: Ident,
-    pub(crate) params: TupleType,
+    pub name: Ident,
+    pub params: TupleType,
     pub(crate) attrs: TypeAttrs,
 }
 
@@ -409,13 +410,13 @@ impl UnionVariantType {
 
 #[derive(Debug, Clone)]
 pub struct TupleItemType {
-    pub name: Option<Ident>,
+    pub name: Option<Src<Ident>>,
     pub value: ScriptType,
     pub attrs: TypeAttrs,
 }
 
 impl TupleItemType {
-    pub fn new(name: Option<impl Into<Ident>>, value: ScriptType) -> Self {
+    pub fn new(name: Option<Src<Ident>>, value: ScriptType) -> Self {
         Self {
             name: name.map(Into::into),
             value,
@@ -424,7 +425,7 @@ impl TupleItemType {
     }
 
     pub fn new_with_attrs(
-        name: Option<Ident>,
+        name: Option<Src<Ident>>,
         value: ScriptType,
         attrs: impl Into<TypeAttrs>,
     ) -> Self {
@@ -436,15 +437,18 @@ impl TupleItemType {
     }
 
     pub fn named(name: impl Into<Ident>, value: ScriptType) -> Self {
-        Self::new(Some(name.into()), value)
+        Self::new(Some(Src::new(name.into(), Loc::void())), value)
     }
 
     pub fn unnamed(value: ScriptType) -> Self {
-        Self::new(None::<Ident>, value)
+        Self::new(None, value)
     }
 
     pub fn optional(name: impl Into<Ident>, value: ScriptType) -> Self {
-        Self::new(Some(name.into()), ScriptType::Opt(value.into()))
+        Self::new(
+            Some(Src::new(name.into(), Loc::void())),
+            ScriptType::Opt(value.into()),
+        )
     }
 
     pub fn is_optional(&self) -> bool {
@@ -529,8 +533,18 @@ impl TupleType {
         let key = name.into();
         self.items()
             .iter()
-            .find(|a| a.name.as_ref() == Some(&key))
+            .find(|a| a.name.as_ref().is_some_and(|n| n.as_ref() == &key))
             .map(|a| &a.value)
+    }
+
+    pub fn lookup_named(&self, name: impl Into<Ident>) -> Option<Src<ScriptType>> {
+        let key = name.into();
+        self.items().iter().find_map(|a| {
+            a.name
+                .as_ref()
+                .filter(|n| n.as_ref() == &key)
+                .map(|n| Src::new(a.value.clone(), n.loc))
+        })
     }
 
     pub fn iter_args(&self) -> ArgsTypeIterator<'_, impl Iterator<Item = &ScriptType>> {
@@ -543,7 +557,7 @@ impl TupleType {
 
         let mut args = other.iter_args();
         for par in self.0.iter() {
-            let opt_arg = args.resolve(par.name.as_ref());
+            let opt_arg = args.resolve(par.name.as_ref().map(Src::as_ref));
 
             if let Some(arg) = &opt_arg {
                 if !par.value.accepts(arg) {
@@ -561,7 +575,12 @@ impl TupleType {
 
 impl fmt::Display for TupleType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fmt_tuple(f, self.0.iter().map(|a| (a.name.clone(), &a.value)))
+        fmt_tuple(
+            f,
+            self.0
+                .iter()
+                .map(|a| (a.name.as_ref().map(Src::cloned), &a.value)),
+        )
     }
 }
 

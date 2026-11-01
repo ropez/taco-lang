@@ -157,7 +157,7 @@ impl TypeValidator {
                 let exp = if let Some(name) = &param.name {
                     expected
                         .iter()
-                        .find(|e| e.name.as_ref() == Some(name))
+                        .find(|e| e.name.as_ref().is_some_and(|n| n.as_ref() == name.as_ref()))
                         .or_else(|| expected_positional.next())
                 } else {
                     expected_positional.next()

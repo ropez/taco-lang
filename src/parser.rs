@@ -205,7 +205,7 @@ pub struct Record {
 
 #[derive(Debug)]
 pub struct ParamExpression {
-    pub(crate) name: Option<Ident>,
+    pub(crate) name: Option<Src<Ident>>,
     pub(crate) type_expr: Src<TypeExpression>,
     pub(crate) attrs: Vec<Src<AttributeExpression>>,
 }
@@ -935,6 +935,7 @@ impl<'a> Parser<'a> {
             if let Some(TokenKind::Identifier(name)) = p.iter.peek_kind()? {
                 let name = name.clone();
                 let t = p.expect_token()?;
+                let name = Src::new(name, t.loc);
 
                 // XXX Do not allow 'self' with type
                 // XXX Only allow 'self' as first argument
@@ -952,7 +953,7 @@ impl<'a> Parser<'a> {
                     let param = p.complete_param_expr(Some(name), type_expr)?;
                     Ok(param)
                 } else {
-                    let type_expr = Src::new(TypeExpression::from_ident(Src::new(name, t.loc)), t.loc);
+                    let type_expr = Src::new(TypeExpression::from_ident(name), t.loc);
                     let type_expr = p.parse_type_suffix(type_expr)?;
 
                     let param = p.complete_param_expr(None, type_expr)?;
@@ -972,7 +973,7 @@ impl<'a> Parser<'a> {
 
     fn complete_param_expr(
         &mut self,
-        name: Option<Ident>,
+        name: Option<Src<Ident>>,
         type_expr: Src<TypeExpression>,
     ) -> Result<ParamExpression> {
         let mut attrs = Vec::new();

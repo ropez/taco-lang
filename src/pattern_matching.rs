@@ -91,7 +91,7 @@ pub(crate) fn resolve_tuple_patterns(
             .items()
             .iter()
             .filter_map(|f| f.name.as_ref())
-            .any(|n| n == arg.as_ref())
+            .any(|n| n.as_ref() == arg.as_ref())
         {
             return Err(
                 TypeError::invalid_pattern(ScriptType::Tuple(tuple_type.clone())).at(arg.loc),

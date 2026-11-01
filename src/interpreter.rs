@@ -9,7 +9,7 @@ use async_lock::RwLock;
 use crate::{
     error::{ScriptError, ScriptErrorKind, ScriptResult},
     ident::Ident,
-    lexer::Src,
+    lexer::{Loc, Src},
     parser::{
         Assignee, CallExpression, Expression, Literal, MatchArm, MatchPattern, MatchPatternItem,
         Statement,
@@ -192,7 +192,7 @@ impl Interpreter {
                         ScriptValue::List(ref list) => {
                             for item in list.items() {
                                 let mut scope = scope.clone();
-                                eval_assignment(assignee, &item, &mut scope.locals);
+                                eval_assignment(assignee, item, &mut scope.locals);
                                 match self.execute_block(body, scope)? {
                                     Completion::ExplicitReturn(val) => {
                                         return Ok(Completion::ExplicitReturn(val));
@@ -1033,7 +1033,7 @@ fn transform_args(params: &TupleType, arguments: &Tuple) -> Tuple {
 
     let mut args = arguments.iter_args();
     for par in params.items() {
-        if let Some(arg) = args.resolve(par.name.as_ref()) {
+        if let Some(arg) = args.resolve(par.name.as_ref().map(Src::as_ref)) {
             let val = transform_value(&par.value, &arg);
             items.push(TupleItem::new(par.name.clone(), val));
         } else if par.is_optional() {
@@ -1198,7 +1198,12 @@ fn eval_tuple_match_pattern(
     let tuple_type = TupleType::new(
         val.items()
             .iter()
-            .map(|i| TupleItemType::new(i.name.clone(), ScriptType::Unknown))
+            .map(|i| {
+                TupleItemType::new(
+                    i.name.as_ref().map(|n| Src::new(n.clone(), Loc::void())),
+                    ScriptType::Unknown,
+                )
+            })
             .collect(),
     );
 

@@ -591,7 +591,7 @@ impl Validator {
                             subject,
                             attr_name: key.cloned(),
                         })
-                        .at(expr.loc),
+                        .at(key.loc),
                     );
                     Ok(ScriptType::Unknown)
                 }
@@ -956,9 +956,7 @@ impl Validator {
         let mut inner = scope.clone();
         for par in params.items() {
             if let Some(name) = &par.name {
-                // XXX FIXME 'par.name' must be Src
-                let loc = Loc::void();
-                inner.set_local(name, par.value.clone(), loc);
+                inner.set_local(name.cloned(), par.value.clone(), name.loc);
             }
         }
         inner.arguments = params.clone();
@@ -1018,9 +1016,7 @@ impl Validator {
 
         for par in fun.function.params.items() {
             if let Some(name) = &par.name {
-                // XXX FIXME 'par.name' must be Src
-                let loc = Loc::void();
-                inner.set_local(name, par.value.clone(), loc);
+                inner.set_local(name.cloned(), par.value.clone(), name.loc);
             }
         }
         inner.arguments = fun.function.params.clone();
@@ -1236,7 +1232,7 @@ impl Validator {
                 let actual = self.eval_tuple(arguments, scope)?;
                 self.emit_err(
                     TypeError::new(TypeErrorKind::MissingArgument {
-                        name: par.name.clone(),
+                        name: par.name.as_ref().map(Src::cloned),
                         expected: formal.clone(),
                         actual,
                     })
@@ -1251,7 +1247,7 @@ impl Validator {
                 .items()
                 .iter()
                 .filter_map(|f| f.name.as_ref())
-                .any(|n| n == arg.as_ref())
+                .any(|n| n.as_ref() == arg.as_ref())
             {
                 let actual = self.eval_tuple(arguments, scope)?;
                 self.emit_err(

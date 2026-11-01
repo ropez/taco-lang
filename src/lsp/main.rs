@@ -5,9 +5,9 @@ use lsp_types::{
     DocumentDiagnosticReport, FullDocumentDiagnosticReport, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
     InitializeParams, InitializeResult, Location, MarkedString, OneOf, Position, Range,
-    RelatedFullDocumentDiagnosticReport, ServerCapabilities, ServerInfo,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TypeDefinitionProviderCapability, Uri,
+    RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport,
+    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TypeDefinitionProviderCapability, UnchangedDocumentDiagnosticReport, Uri,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,10 +15,10 @@ use std::error::Error;
 use std::fmt;
 use std::io::stderr;
 use std::sync::RwLock;
-use taco::lexer::Loc;
 use taco::parser::Parser;
 use taco::setup;
 use taco::validate::Validator;
+use taco::{error::ParseErrorKind, lexer::Loc};
 
 use crate::inspector::{Inspector, Reference};
 
@@ -171,6 +171,19 @@ fn handle_request(
             let mut report = FullDocumentDiagnosticReport::default();
             match parser.parse() {
                 Err(err) => {
+                    // Ignore this
+                    if matches!(err.kind, ParseErrorKind::UnexpectedEndOfInput) {
+                        return Ok(serde_json::to_value(DocumentDiagnosticReport::Unchanged(
+                            RelatedUnchangedDocumentDiagnosticReport {
+                                related_documents: None,
+                                unchanged_document_diagnostic_report:
+                                    UnchangedDocumentDiagnosticReport {
+                                        result_id: String::new(),
+                                    },
+                            },
+                        ))?);
+                    }
+
                     let range = err.loc.map(|loc| loc_to_range(&ctx.text, loc));
                     if let Some(range) = range {
                         report
@@ -221,7 +234,6 @@ fn handle_request(
             let params = params.text_document_position_params;
 
             if let Some((range, reference)) = inspect(state, &params)? {
-
                 // XXX Need some kind of escaping here, e.g. '[int]' becomes 'int'
                 let content = format!(
                     "{}: `{}`\n\nDefined at: line {}, col {}",
