@@ -227,10 +227,9 @@ fn handle_request(
             let params = params.text_document_position_params;
 
             if let Some((range, reference)) = inspect(state, &params)? {
-                // XXX Need some kind of escaping here, e.g. '[int]' becomes 'int'
                 let content = format!(
                     "{}: `{}`\n\nDefined at: line {}, col {}",
-                    reference.name, reference.script_type, range.start.line, range.start.character
+                    reference.name, reference.script_type, range.start.line + 1, range.start.character + 1
                 );
 
                 serde_json::to_value(Hover {
