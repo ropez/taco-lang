@@ -9,9 +9,8 @@ use crate::{
     ident::Ident,
     lexer::{Loc, Src},
     parser::{Literal, MatchPattern, MatchPatternItem},
-    script_type::{ScriptType, TupleType, UnionType},
+    script_type::{ScriptType, TupleItemType, TupleType, UnionType},
 };
-
 
 // FIXME: Must use a similar mechanism like TypeValidator here, to collect errors.
 // Perhaps generalize, "Error Collector"
@@ -39,10 +38,11 @@ pub(crate) fn validate_patterns(
 
         next_remaining = normalize_spaces(next_remaining);
 
+        let is_unknown = remaining.iter().any(|p| p.is_unknown());
+
         // XXX spaces might be equivalent but not equal by direct comparison
-        if next_remaining == remaining {
-            let err = TypeError::new(TypeErrorKind::PatternAlreadyExhausted)
-                .at(pattern.loc);
+        if next_remaining == remaining && !is_unknown {
+            let err = TypeError::new(TypeErrorKind::PatternAlreadyExhausted).at(pattern.loc);
             return Err(match pattern.as_ref() {
                 MatchPattern::Assignee(n) => {
                     err.with_hint(format!("'{n}' is treated as a variable name here"))
@@ -54,7 +54,7 @@ pub(crate) fn validate_patterns(
         remaining = next_remaining;
     }
 
-    Ok(remaining.is_empty())
+    Ok(remaining.is_empty() || remaining.iter().any(|p| p.is_unknown()))
 }
 
 // Given a tuple type and a tuple-like sequence of match patterns, resolve the patterns
@@ -86,28 +86,29 @@ pub(crate) fn resolve_tuple_patterns(
     }
 
     // Check for extra named patterns
-    for arg in patterns.iter().filter_map(|arg| arg.name.as_ref()) {
-        if !tuple_type
-            .items()
-            .iter()
-            .filter_map(|f| f.name.as_ref())
-            .any(|n| n.as_ref() == arg.as_ref())
+    for arg in patterns {
+        if let Some(arg_name) = arg.name.as_ref()
+            && !tuple_type
+                .items()
+                .iter()
+                .filter_map(|f| f.name.as_ref())
+                .any(|n| n.as_ref() == arg_name.as_ref())
         {
-            return Err(
-                TypeError::invalid_pattern(ScriptType::Tuple(tuple_type.clone())).at(arg.loc),
-            );
+            return Err(TypeError::invalid_pattern(
+                ScriptType::Tuple(tuple_type.clone()),
+                &arg.pattern,
+            )
+            .at(arg_name.loc));
         }
     }
 
     // Check for extra positional patterns
     if let Some(arg) = positional.next() {
-        return Err(
-            TypeError::invalid_pattern(ScriptType::Tuple(tuple_type.clone())).at(arg
-                .name
-                .as_ref()
-                .map(|n| n.loc)
-                .unwrap_or(arg.pattern.loc)),
-        );
+        return Err(TypeError::invalid_pattern(
+            ScriptType::Tuple(tuple_type.clone()),
+            &arg.pattern,
+        )
+        .at(arg.name.as_ref().map(|n| n.loc).unwrap_or(arg.pattern.loc)));
     }
 
     Ok(resolved)
@@ -128,6 +129,9 @@ enum TypeSpace {
 
     None,
     Opt(Box<TypeSpace>),
+
+    // Bypass for continuation on type errors.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,6 +174,19 @@ impl TypeSpace {
             Self::Char(_) => false,
             Self::String(_) => false,
             Self::Opt(_) => false,
+
+            Self::Unknown => false,
+        }
+    }
+
+    fn is_unknown(&self) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Opt(inner) => inner.is_unknown(),
+            Self::Fallible(FallibleSpace(val, err)) => val.is_unknown() || err.is_unknown(),
+            Self::Tuple(fields) => fields.iter().any(TypeSpace::is_unknown),
+
+            _ => false,
         }
     }
 
@@ -187,6 +204,7 @@ impl TypeSpace {
             ScriptType::RecInstance(def) => Self::Tuple(full_tuple_space(&def.params)),
             ScriptType::UnionInstance(def) => Self::Union(full_union_variant_space(def)),
             ScriptType::Opt(inner) => Self::Opt(Self::from_type(inner).into()),
+            ScriptType::Unknown => Self::Unknown,
             _ => unimplemented!("from_type: {script_type:?}"),
         }
     }
@@ -196,6 +214,8 @@ impl TypeSpace {
 
         match (pattern.as_ref(), script_type) {
             (MatchPattern::Discard, _) => Ok(TypeSpace::Anything),
+
+            (_, ScriptType::Unknown) => Ok(Self::Unknown),
 
             (_, ScriptType::Opt(t)) => Self::from_pattern(pattern, t),
 
@@ -209,7 +229,7 @@ impl TypeSpace {
                 (Literal::Str(s), ScriptType::Str) => {
                     Ok(Self::String(CommonSpace::Only(s.clone())))
                 }
-                _ => Err(TypeError::invalid_pattern(script_type.clone())),
+                _ => Err(TypeError::invalid_pattern(script_type.clone(), pattern)),
             },
 
             (MatchPattern::FallibleOk(val_pat), ScriptType::Fallible(val_type, _)) => {
@@ -231,7 +251,7 @@ impl TypeSpace {
                     .variants
                     .iter()
                     .find(|v| v.name == *name.as_ref())
-                    .ok_or_else(|| TypeError::invalid_pattern(script_type.clone()))?;
+                    .ok_or_else(|| TypeError::invalid_pattern(script_type.clone(), pattern))?;
 
                 let fields = if let (Some(params), Some(patterns)) = (&var.params, patterns) {
                     tuple_pattern_space(params, patterns)?
@@ -250,7 +270,7 @@ impl TypeSpace {
                 Ok(Self::Tuple(fields))
             }
 
-            _ => Err(TypeError::invalid_pattern(script_type.clone())),
+            _ => Err(TypeError::invalid_pattern(script_type.clone(), pattern)),
         }
         .map_err(|err| err.at(pattern.loc))
     }
@@ -432,6 +452,8 @@ fn subtract_space(lhs: &TypeSpace, rhs: &TypeSpace) -> Vec<TypeSpace> {
         (_, Anything) => vec![],
         (Empty, _) => vec![],
         (_, Empty) => vec![lhs.clone()],
+
+        (Unknown, _) => vec![Unknown],
 
         (Bool(lhs), Bool(rhs)) => subtract_bool(*lhs, *rhs),
         (Int(lhs), Int(rhs)) => subtract_other(lhs, rhs).into_iter().map(Int).collect(),

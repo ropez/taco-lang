@@ -223,7 +223,11 @@ impl Validator {
     }
 
     // XXX Not sure yet if we need ReturnType in LSP
-    pub(crate) fn eval_single_statement(&mut self, node: &Statement, scope: &mut Scope) -> TypeResult<()> {
+    pub(crate) fn eval_single_statement(
+        &mut self,
+        node: &Statement,
+        scope: &mut Scope,
+    ) -> TypeResult<()> {
         self.eval_statement(node, scope)?;
         Ok(())
     }
@@ -1390,7 +1394,7 @@ impl Validator {
     }
 
     fn eval_tuple_match_pattern(
-        &self,
+        &mut self,
         tuple_type: &TupleType,
         patterns: &[MatchPatternItem],
         scope: &mut Scope,
@@ -1472,7 +1476,7 @@ impl Validator {
     }
 
     fn eval_match_pattern(
-        &self,
+        &mut self,
         pattern: &Src<MatchPattern>,
         expr_type: &ScriptType,
         scope: &mut Scope,
@@ -1493,25 +1497,29 @@ impl Validator {
                 if let Some(tuple) = expr_type.flatten().as_tuple() {
                     self.eval_tuple_match_pattern(tuple, args_pattern, scope)?
                 } else {
-                    todo!("ERROR expected tuple")
+                    self.emit_err(
+                        TypeError::invalid_pattern(expr_type.clone(), pattern).at(pattern.loc),
+                    );
                 }
             }
             MatchPattern::Variant(_, name, Some(args_pattern)) => {
-                let (_, var_typ) = if let ScriptType::UnionInstance(e) = expr_type.flatten() {
-                    e.find_variant(name).ok_or_else(|| {
+                if let ScriptType::UnionInstance(e) = expr_type.flatten() {
+                    let (_, var_typ) = e.find_variant(name).ok_or_else(|| {
                         TypeError::new(TypeErrorKind::UndefinedVariant {
                             type_name: e.name.clone(),
                             variant_name: name.cloned(),
                         })
                         .at(pattern.loc)
-                    })?
-                } else {
-                    todo!("complex error pattern")
-                };
+                    })?;
 
-                if let Some(params) = &var_typ.params {
-                    self.eval_tuple_match_pattern(params, args_pattern, scope)?
-                }
+                    if let Some(params) = &var_typ.params {
+                        self.eval_tuple_match_pattern(params, args_pattern, scope)?
+                    }
+                } else {
+                    self.emit_err(
+                        TypeError::invalid_pattern(expr_type.clone(), pattern).at(pattern.loc),
+                    );
+                };
             }
             _ => (),
         }

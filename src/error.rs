@@ -7,7 +7,8 @@ use std::{
 use crate::{
     ident::Ident,
     lexer::{Loc, TokenKind},
-    script_type::{ScriptType, TupleType},
+    parser::{Literal, MatchPattern},
+    script_type::{ScriptType, TupleItemType, TupleType},
     script_value::ScriptValue,
 };
 
@@ -138,7 +139,7 @@ pub enum TypeErrorKind {
     TypeAssertionFailed(String),
     PatternAlreadyExhausted,
     PatternNotExhausted(ScriptType),
-    InvalidPattern(ScriptType),
+    InvalidPattern(ScriptType, ScriptType),
     MatchHasNoArms,
 }
 
@@ -178,8 +179,11 @@ impl TypeError {
         Self::expected_type(ScriptType::Bool, actual)
     }
 
-    pub fn invalid_pattern(expected: ScriptType) -> Self {
-        Self::new(TypeErrorKind::InvalidPattern(expected))
+    pub fn invalid_pattern(expected: ScriptType, pattern: &MatchPattern) -> Self {
+        Self::new(TypeErrorKind::InvalidPattern(
+            expected,
+            found_pattern_type(pattern),
+        ))
     }
 
     pub fn with_hint(self, hint: impl Into<String>) -> Self {
@@ -287,8 +291,8 @@ impl TypeError {
             TypeErrorKind::TypeAssertionFailed(msg) => {
                 format!("Assertion failed during static analysis.\n\t{msg}")
             }
-            TypeErrorKind::InvalidPattern(expected_type) => {
-                format!("Invalid pattern for {expected_type}")
+            TypeErrorKind::InvalidPattern(expected_type, actual) => {
+                format!("Invalid pattern for {expected_type}, found {actual}")
             }
             TypeErrorKind::PatternAlreadyExhausted => {
                 "This pattern is already fully exhausted".into()
@@ -458,3 +462,29 @@ fn format_error_details(source: &str, loc: Loc) -> result::Result<Vec<String>, f
     Ok(ret)
 }
 
+fn found_pattern_type(pattern: &MatchPattern) -> ScriptType {
+    match pattern {
+        MatchPattern::Discard => ScriptType::Unknown,
+        MatchPattern::Assignee(_) => ScriptType::Unknown,
+        MatchPattern::Literal(literal) => match literal {
+            Literal::True => ScriptType::Bool,
+            Literal::False => ScriptType::Bool,
+            Literal::Int(_) => ScriptType::Int,
+            Literal::Char(_) => ScriptType::Char,
+            Literal::Str(_) => ScriptType::Str,
+        },
+        MatchPattern::FallibleOk(src) => {
+            ScriptType::fallible_of(found_pattern_type(src), ScriptType::Unknown)
+        }
+        MatchPattern::FallibleErr(src) => {
+            ScriptType::fallible_of(ScriptType::Unknown, found_pattern_type(src))
+        }
+        MatchPattern::Tuple(items) => ScriptType::Tuple(TupleType::new(
+            items
+                .iter()
+                .map(|src| TupleItemType::new(src.name.clone(), found_pattern_type(&src.pattern)))
+                .collect(),
+        )),
+        MatchPattern::Variant(_, _, _) => ScriptType::Unknown,
+    }
+}
