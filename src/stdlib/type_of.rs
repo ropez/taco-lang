@@ -44,7 +44,7 @@ impl ScriptValue {
                 }
             }
             ScriptValue::Tuple(t) => tuple_to_type(t),
-            ScriptValue::Rec { def, value } => format!("{}{}", def.name, tuple_to_type(value)),
+            ScriptValue::Rec { def, value } => format!("{}{}", def.name.as_ref(), tuple_to_type(value)),
             ScriptValue::Union { def, .. } => {
                 format!("{}", def.name)
             }

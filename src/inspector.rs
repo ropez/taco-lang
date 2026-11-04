@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use crate::{
     ident::Ident,
     lexer::{Loc, Src},
     parser::{CallExpression, Expression, Statement},
     runtime::Runtime,
     script_type::ScriptType,
+    type_scope::TypeDefinition,
     validate::{Scope, Validator},
 };
 
@@ -114,17 +117,37 @@ impl Inspector {
 
                 self.inspect_block(body, inner_scope)
             }
-            Statement::FunctionDefinition { prefix, name, fun } => {
+            Statement::FunctionDefinition { prefix, fun, .. } => {
                 if let Some(prefix) = prefix
                     && self.is_inside(prefix.loc)
                 {
-                    todo!("Look up type definition")
+                    return scope.types.get(prefix).and_then(|typedef| match typedef {
+                        TypeDefinition::RecDefinition(def) => Some(Reference {
+                            name: Ident::clone(&def.name),
+                            script_type: ScriptType::RecInstance(Arc::clone(def)),
+                            loc: def.name.loc,
+                        }),
+                        TypeDefinition::UnionDefinition(def) => todo!(),
+                        TypeDefinition::NativeType(_) => None,
+                    });
                 }
 
-                let inner_scope = scope.capture();
+                let mut inner_scope = scope.capture();
 
-                // Maybe we don't need to handle this at all, but handle the call expression
-                // instead, similar to Validator...
+                // Add arguments to scope
+                if let Ok(fun) = self.validator.eval_function_signature(fun, &scope.types) {
+                    for par in fun.params.items() {
+                        if let Some(name) = &par.name {
+                            inner_scope.set_local(name.cloned(), par.value.clone(), name.loc);
+                        }
+                    }
+                } else {
+                    for par in fun.params.as_ref() {
+                        if let Some(name) = &par.name {
+                            inner_scope.set_local(name.cloned(), ScriptType::Unknown, name.loc);
+                        }
+                    }
+                }
 
                 // XXX By inspecting the block immediately here, we don't support functions defined
                 // below in the script. We would need the same type of trickery here that we have
@@ -149,6 +172,7 @@ impl Inspector {
                     script_type: src.cloned(),
                     loc: src.loc,
                 }),
+                PrefixedName(ident, src) => todo!(),
 
                 Access { subject, key } => {
                     if let Some(reference) = self.inspect_expr(subject, scope) {
@@ -186,11 +210,12 @@ impl Inspector {
                     None
                 }
 
-                Call { subject, arguments } => self
-                    .inspect_expr(subject, scope)
-                    .or_else(|| self.inspect_arguments(arguments, scope)),
+                Literal(_) => None,
+                Arguments => None,
 
                 String(parts) => parts.iter().find_map(|expr| self.inspect_expr(expr, scope)),
+
+                List(l) => l.iter().find_map(|item| self.inspect_expr(item, scope)),
 
                 Tuple(t) => {
                     if self.is_inside(t.loc) {
@@ -202,7 +227,9 @@ impl Inspector {
                     }
                 }
 
-                List(l) => l.iter().find_map(|item| self.inspect_expr(item, scope)),
+                LogicNot(expr) | Negate(expr) | Try(expr) | Unwrap(expr) => {
+                    self.inspect_expr(expr, scope)
+                }
 
                 LogicAnd(lhs, rhs)
                 | LogicOr(lhs, rhs)
@@ -217,11 +244,24 @@ impl Inspector {
                 | Multiplication(lhs, rhs)
                 | Division(lhs, rhs)
                 | Modulo(lhs, rhs)
-                | Range(lhs, rhs) => self
+                | Range(lhs, rhs)
+                | Coalesce(lhs, rhs)
+                | Pipe(lhs, rhs) => self
                     .inspect_expr(lhs, scope)
                     .or_else(|| self.inspect_expr(rhs, scope)),
 
-                _ => None,
+                Call { subject, arguments } => self
+                    .inspect_expr(subject, scope)
+                    .or_else(|| self.inspect_arguments(arguments, scope)),
+
+                // Match patterns contain no references
+                Matches(expr, _) => self.inspect_expr(expr, scope),
+                Match { expr, arms, .. } => self.inspect_expr(expr, scope).or_else(|| {
+                    arms.iter()
+                        .find_map(|arm| self.inspect_expr(&arm.expr, scope))
+                }),
+
+                Function(fun) => todo!(),
             }
         } else {
             None

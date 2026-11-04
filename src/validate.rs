@@ -46,7 +46,7 @@ pub(crate) struct Scope {
     // functions in the current scope.
     local_functions: Arc<RwLock<HashMap<Ident, ScriptFunction>>>,
 
-    types: TypeScope,
+    pub(crate) types: TypeScope,
     allowed_return_type: Option<ScriptType>,
     arguments: TupleType,
 }
@@ -99,7 +99,7 @@ impl Scope {
     }
 
     // XXX Maybe this should simple take Src<Ident>
-    fn set_local(&mut self, name: impl Into<Ident>, value: ScriptType, loc: Loc) {
+    pub(crate) fn set_local(&mut self, name: impl Into<Ident>, value: ScriptType, loc: Loc) {
         let name = name.into();
         // Make sure we never assign a type to '_'
         if name.as_str() != "_" {
@@ -934,7 +934,7 @@ impl Validator {
         }
     }
 
-    fn eval_function_signature(
+    pub(crate) fn eval_function_signature(
         &mut self,
         fun: &Arc<Function>,
         type_scope: &TypeScope,

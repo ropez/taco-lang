@@ -329,7 +329,7 @@ impl fmt::Display for ScriptValue {
                 def: rec,
                 value: values,
             } => {
-                write!(f, "{}", rec.name)?;
+                write!(f, "{}", rec.name.as_ref())?;
                 write!(f, "{values}")?;
                 Ok(())
             }

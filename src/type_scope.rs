@@ -105,7 +105,7 @@ impl TypeValidator {
 
     pub(crate) fn eval_rec(&mut self, rec: &Record, scope: &TypeScope) -> TypeDefinition {
         let rec_type = RecType::new_with_attrs(
-            rec.name.as_ref(),
+            rec.name.clone(),
             self.eval_params(&rec.params, scope),
             self.eval_type_attrs(&rec.attrs),
         );

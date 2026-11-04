@@ -289,7 +289,7 @@ impl fmt::Display for ScriptType {
             Self::Opt(inner) => write!(f, "{inner}?"),
             Self::Fallible(v, e) => write!(f, "{v} ~ {e}"),
             Self::Tuple(arguments) => write!(f, "{arguments}"),
-            Self::RecInstance(rec) => write!(f, "{}{}", rec.name, rec.params),
+            Self::RecInstance(rec) => write!(f, "{}{}", rec.name.as_ref(), rec.params),
             Self::Function(fun) => write!(f, "fun{}: {}", fun.params, fun.ret),
             Self::ScriptFunction(fun) => {
                 write!(f, "fun{}: {}", fun.function.params, fun.function.ret)
@@ -316,27 +316,27 @@ impl FunctionType {
 
 #[derive(Debug)]
 pub struct RecType {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) params: TupleType,
     pub(crate) attrs: TypeAttrs,
 }
 
 impl RecType {
-    pub fn new(name: impl Into<Ident>, params: impl Into<TupleType>) -> Arc<Self> {
+    pub fn new(name: Src<Ident>, params: impl Into<TupleType>) -> Arc<Self> {
         Arc::new(Self {
-            name: name.into(),
+            name,
             params: params.into(),
             attrs: TypeAttrs::new(),
         })
     }
 
     pub fn new_with_attrs(
-        name: impl Into<Ident>,
+        name: Src<Ident>,
         params: impl Into<TupleType>,
         attrs: impl Into<TypeAttrs>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            name: name.into(),
+            name,
             params: params.into(),
             attrs: attrs.into(),
         })
