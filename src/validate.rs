@@ -84,6 +84,10 @@ impl Scope {
         }
     }
 
+    fn has_local(&self, name: &Ident) -> bool {
+        self.locals.contains_key(name)
+    }
+
     fn get_local(&self, name: &Ident) -> Option<&ScriptType> {
         self.locals.get(name)
     }
@@ -261,8 +265,14 @@ impl Validator {
                     is_bound: false,
                 };
 
-                scope.track_local_function(&ident, function.clone());
-                scope.set_local(&ident, ScriptType::ScriptFunction(function), name.loc);
+                if scope.has_local(&ident) {
+                    self.emit_err(
+                        TypeError::new(TypeErrorKind::FunctionAlreadyDefined(ident)).at(name.loc),
+                    );
+                } else {
+                    scope.track_local_function(&ident, function.clone());
+                    scope.set_local(&ident, ScriptType::ScriptFunction(function), name.loc);
+                }
             }
             Statement::Rec(rec) => {
                 let mut tv = TypeValidator::new();

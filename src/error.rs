@@ -81,6 +81,7 @@ pub enum TypeErrorKind {
     InvalidStaticExpression,
     UndefinedReference(Ident),
     TypeNotFound(Ident),
+    FunctionAlreadyDefined(Ident),
     UndefinedMethod {
         type_name: Ident,
         method_name: Ident,
@@ -210,6 +211,9 @@ impl TypeError {
         match self.kind.as_ref() {
             TypeErrorKind::UndefinedReference(ident) => format!("Undefined reference: {ident}"),
             TypeErrorKind::TypeNotFound(ident) => format!("Type not found: {ident}"),
+            TypeErrorKind::FunctionAlreadyDefined(ident) => {
+                format!("A function named {ident} is already defined")
+            }
             TypeErrorKind::UndefinedMethod {
                 type_name,
                 method_name,
