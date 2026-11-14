@@ -118,6 +118,8 @@ impl Interpreter {
     pub(crate) fn new(runtime: Runtime) -> Self {
         Self {
             runtime,
+
+            #[cfg(feature = "pipe")]
             tracker: Default::default(),
         }
     }
