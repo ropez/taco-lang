@@ -12,7 +12,7 @@ fn test_discarded_arg_not_assigned() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected identifier"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Expected identifier"),
     };
 }
 
@@ -25,7 +25,7 @@ fn test_return_not_allowed_outside_function() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Unexpected return value: Expected no value, found 'int'"
         ),
     }
@@ -42,7 +42,7 @@ fn test_return_not_allowed_in_contitional_outside_function() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Unexpected return value: Expected no value, found 'int'"
         ),
     }
@@ -59,7 +59,7 @@ fn test_explicit_return_wrong_type() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Incompatible return type: Expected 'bool', found 'int'"
         ),
     }
@@ -76,7 +76,7 @@ fn test_implied_return_wrong_type() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Incompatible return type: Expected 'bool', found 'int'"
         ),
     }
@@ -93,7 +93,7 @@ fn test_missing_return_statement() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Missing return statement"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Missing return statement"),
     }
 }
 
@@ -113,8 +113,7 @@ fn test_missing_return_statement_with_conditional_at_end() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => {
-            println!("{err}");
-            assert_eq!(err.message, "Missing return statement")
+            assert_eq!(err.first().unwrap().message, "Missing return statement")
         }
     }
 }
@@ -134,7 +133,7 @@ fn test_missing_argument_name_in_destruction() {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
             "Missing value for 'count': Found '(fruit: str, amount: int)'",
-            err.message
+            err.first().unwrap().message
         ),
     }
 }
@@ -153,8 +152,10 @@ fn test_comparison_not_allowed_for_different_unions() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => {
-            println!("{err}");
-            assert_eq!(err.message, "Expected 'Hero', found 'Villain'")
+            assert_eq!(
+                err.first().unwrap().message,
+                "Expected 'Hero', found 'Villain'"
+            )
         }
     };
 }
@@ -183,7 +184,7 @@ fn fails_for_missing_value() {
     match check_output(src) {
         Ok(out) => panic!("Expected error, got {out}"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Expected 'VacationPlan', found 'fun(City): VacationPlan'"
         ),
     };
@@ -212,7 +213,10 @@ fn fails_for_unexpected_call() {
 
     match check_output(src) {
         Ok(out) => panic!("Expected error, got {out}"),
-        Err(err) => assert_eq!(err.message, "Expected a callable, found 'VacationPlan'"),
+        Err(err) => assert_eq!(
+            err.first().unwrap().message,
+            "Expected a callable, found 'VacationPlan'"
+        ),
     };
 }
 
@@ -227,7 +231,7 @@ fn test_invalid_list_type_in_return() {
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
         Err(err) => assert_eq!(
-            err.message,
+            err.first().unwrap().message,
             "Incompatible return type: Expected '[bool]', found '[[]]'"
         ),
     };
@@ -244,7 +248,10 @@ fn test_record_with_method_invalid_type() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected 'str?', found 'bool'"),
+        Err(err) => assert_eq!(
+            err.first().unwrap().message,
+            "Expected 'str?', found 'bool'"
+        ),
     };
 }
 
@@ -259,7 +266,7 @@ fn test_empty_list_not_allowed() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "List is always empty"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "List is always empty"),
     };
 }
 
@@ -273,7 +280,7 @@ fn test_empty_list_literal_not_allowed() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "List is always empty"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "List is always empty"),
     };
 }
 
@@ -288,7 +295,7 @@ fn test_expected_str_found_opt() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected 'str', found 'str?'"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Expected 'str', found 'str?'"),
     };
 }
 
@@ -303,7 +310,7 @@ fn test_expected_int_found_opt() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected 'int', found 'int?'"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Expected 'int', found 'int?'"),
     };
 }
 
@@ -316,7 +323,7 @@ fn test_unexpected_opt_str_in_interp() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected 'str', found 'str?'"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Expected 'str', found 'str?'"),
     };
 }
 
@@ -329,6 +336,6 @@ fn test_unexpected_opt_int_in_interp() {
 
     match check_output(src) {
         Ok(_) => panic!("Expected error"),
-        Err(err) => assert_eq!(err.message, "Expected 'int', found 'int?'"),
+        Err(err) => assert_eq!(err.first().unwrap().message, "Expected 'int', found 'int?'"),
     };
 }
