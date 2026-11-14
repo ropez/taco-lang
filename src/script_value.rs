@@ -319,7 +319,7 @@ impl fmt::Display for ScriptValue {
                 value: values,
             } => {
                 let var = &def.variants[*index];
-                write!(f, "{}", var.name)?;
+                write!(f, "{}", var.name.as_str())?;
                 if !values.is_empty() {
                     write!(f, "{values}")?
                 }

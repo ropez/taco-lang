@@ -415,7 +415,10 @@ impl Interpreter {
                 } else if let Some(TypeDefinition::RecDefinition(typ)) = scope.types.get(ident) {
                     ScriptValue::Record(Arc::clone(typ))
                 } else {
-                    panic!("Undefined reference: {ident}")
+                    Err(
+                        ScriptError::panic(format!("Undefined reference: {}", ident.as_str()))
+                            .at(ident.loc),
+                    )?
                 }
             }
             Expression::PrefixedName(prefix, name) => {
@@ -431,7 +434,7 @@ impl Interpreter {
                                 .variants
                                 .iter()
                                 .enumerate()
-                                .find(|(_, v)| v.name == *name.as_ref())
+                                .find(|(_, v)| v.name.as_ref() == name.as_ref())
                             {
                                 if variant.params.is_none() {
                                     ScriptValue::Union {
@@ -1179,7 +1182,7 @@ fn eval_match_pattern(
                     Err(ScriptError::panic(format!(
                         "Union variant not found: {} in {}",
                         name.as_ref(),
-                        resolved_def.name
+                        resolved_def.name.as_ref()
                     )))
                 }
             } else {

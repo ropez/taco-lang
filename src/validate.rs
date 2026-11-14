@@ -496,7 +496,7 @@ impl Validator {
                     }
                 } else {
                     self.emit_err(
-                        TypeError::new(TypeErrorKind::UndefinedReference(ident.clone()))
+                        TypeError::new(TypeErrorKind::UndefinedReference(ident.cloned()))
                             .at(expr.loc),
                     );
 
@@ -528,7 +528,7 @@ impl Validator {
                         } else {
                             self.emit_err(
                                 TypeError::new(TypeErrorKind::UndefinedVariant {
-                                    type_name: def.name.clone(),
+                                    type_name: def.name.cloned(),
                                     variant_name: name.cloned(),
                                 })
                                 .at(expr.loc),
@@ -541,7 +541,7 @@ impl Validator {
                     } else {
                         self.emit_err(
                             TypeError::new(TypeErrorKind::UndefinedMethod {
-                                type_name: prefix.clone(),
+                                type_name: prefix.cloned(),
                                 method_name: name.cloned(),
                             })
                             .at(expr.loc),
@@ -1375,7 +1375,7 @@ impl Validator {
     ) {
         let mut args = other.iter_args();
 
-        for assignee in lhs.iter() {
+        for assignee in lhs {
             let opt_item = args.resolve(assignee.name.as_ref().map(Src::as_ref));
 
             // XXX Should assign all to Unknown on errors!
@@ -1485,7 +1485,7 @@ impl Validator {
         self.eval_expr(&arm.expr, &inner_scope)
     }
 
-    fn eval_match_pattern(
+    pub(crate) fn eval_match_pattern(
         &mut self,
         pattern: &Src<MatchPattern>,
         expr_type: &ScriptType,
@@ -1516,7 +1516,7 @@ impl Validator {
                 if let ScriptType::UnionInstance(e) = expr_type.flatten() {
                     let (_, var_typ) = e.find_variant(name).ok_or_else(|| {
                         TypeError::new(TypeErrorKind::UndefinedVariant {
-                            type_name: e.name.clone(),
+                            type_name: e.name.cloned(),
                             variant_name: name.cloned(),
                         })
                         .at(pattern.loc)

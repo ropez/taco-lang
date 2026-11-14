@@ -119,14 +119,14 @@ impl TypeValidator {
         scope: &TypeScope,
     ) -> TypeDefinition {
         let union_type = UnionType::new_with_attrs(
-            def.name.as_ref(),
+            def.name.clone(),
             def.variants
                 .iter()
                 .map(|v| {
                     let params = v.params.as_ref().map(|p| self.eval_params(p, scope));
 
                     UnionVariantType::new_with_attrs(
-                        v.name.as_ref(),
+                        v.name.clone(),
                         params,
                         self.eval_type_attrs(&v.attrs),
                     )

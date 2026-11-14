@@ -4,7 +4,7 @@ use crate::{
     Builder,
     error::{ScriptError, ScriptResult, TypeResult},
     interpreter::Interpreter,
-    lexer::{Loc, Src},
+    lexer::Src,
     native::{NativeFunction, NativeTypeMethod},
     script_type::{RecType, ScriptType, TupleItemType, TupleType},
     script_value::{ContentType, ScriptValue, Tuple, TupleItem},
@@ -14,7 +14,7 @@ use crate::{
 
 pub fn build(builder: &mut Builder) {
     let parse_error = RecType::new(
-        Src::new("ParseError".into(), Loc::void()),
+        Src::void("ParseError"),
         TupleType::new(vec![TupleItemType::named("message", ScriptType::Str)]),
     );
     builder.add_record("ParseError", Arc::clone(&parse_error));

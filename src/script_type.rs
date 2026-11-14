@@ -280,9 +280,9 @@ impl fmt::Display for ScriptType {
             Self::Int => write!(f, "int"),
             Self::Str => write!(f, "str"),
             Self::Char => write!(f, "char"),
-            Self::UnionInstance(typ) => write!(f, "{}", typ.name),
+            Self::UnionInstance(typ) => write!(f, "{}", typ.name.as_ref()),
             Self::UnionVariant { def, params } => {
-                write!(f, "fun{params}: {}", def.name)
+                write!(f, "fun{params}: {}", def.name.as_ref())
             }
             Self::EmptyList => write!(f, "[]"),
             Self::List(inner) => write!(f, "[{inner}]"),
@@ -345,27 +345,27 @@ impl RecType {
 
 #[derive(Debug)]
 pub struct UnionType {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) variants: Vec<UnionVariantType>,
     pub(crate) attrs: TypeAttrs,
 }
 
 impl UnionType {
-    pub fn new(name: impl Into<Ident>, variants: impl Into<Vec<UnionVariantType>>) -> Arc<Self> {
+    pub fn new(name: Src<Ident>, variants: impl Into<Vec<UnionVariantType>>) -> Arc<Self> {
         Arc::new(Self {
-            name: name.into(),
+            name,
             variants: variants.into(),
             attrs: TypeAttrs::new(),
         })
     }
 
     pub fn new_with_attrs(
-        name: impl Into<Ident>,
+        name: Src<Ident>,
         variants: impl Into<Vec<UnionVariantType>>,
         attrs: impl Into<TypeAttrs>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            name: name.into(),
+            name,
             variants: variants.into(),
             attrs: attrs.into(),
         })
@@ -375,33 +375,33 @@ impl UnionType {
         self.variants
             .iter()
             .enumerate()
-            .find(|(_, v)| v.name == *name)
+            .find(|(_, v)| v.name.as_ref() == name)
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct UnionVariantType {
-    pub(crate) name: Ident,
+    pub(crate) name: Src<Ident>,
     pub(crate) params: Option<TupleType>,
     pub(crate) attrs: TypeAttrs,
 }
 
 impl UnionVariantType {
-    pub fn new(name: impl Into<Ident>, params: Option<TupleType>) -> Self {
+    pub fn new(name: Src<Ident>, params: Option<TupleType>) -> Self {
         Self {
-            name: name.into(),
+            name,
             params,
             attrs: TypeAttrs::new(),
         }
     }
 
     pub fn new_with_attrs(
-        name: impl Into<Ident>,
+        name: Src<Ident>,
         params: Option<TupleType>,
         attrs: impl Into<TypeAttrs>,
     ) -> Self {
         Self {
-            name: name.into(),
+            name,
             params,
             attrs: attrs.into(),
         }

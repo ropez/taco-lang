@@ -3,9 +3,10 @@ use std::sync::Arc;
 use crate::{
     ident::Ident,
     lexer::{Loc, Src},
-    parser::{CallExpression, Expression, Statement},
+    parser::{Assignee, CallExpression, Expression, MatchPattern, MatchPatternItem, Statement},
+    pattern_matching::resolve_tuple_patterns,
     runtime::Runtime,
-    script_type::ScriptType,
+    script_type::{ScriptType, TupleType},
     type_scope::TypeDefinition,
     validate::{Scope, Validator},
 };
@@ -53,7 +54,17 @@ impl Inspector {
 
         match node {
             Statement::Expression(expr) => self.inspect_expr(expr, scope),
-            Statement::Assignment { value, .. } => self.inspect_expr(value, scope),
+            Statement::Assignment { assignee, value } => {
+                self.inspect_expr(value, scope).or_else(|| {
+                    let expr_type = self
+                        .validator
+                        .eval_expr(value, scope)
+                        .map(Src::into_inner)
+                        .unwrap_or(ScriptType::Unknown);
+
+                    self.inspect_assignment(assignee, &expr_type)
+                })
+            }
             Statement::Return(expr) => expr
                 .as_ref()
                 .and_then(|expr| self.inspect_expr(expr, scope)),
@@ -121,15 +132,7 @@ impl Inspector {
                 if let Some(prefix) = prefix
                     && self.is_inside(prefix.loc)
                 {
-                    return scope.types.get(prefix).and_then(|typedef| match typedef {
-                        TypeDefinition::RecDefinition(def) => Some(Reference {
-                            name: Ident::clone(&def.name),
-                            script_type: ScriptType::RecInstance(Arc::clone(def)),
-                            loc: def.name.loc,
-                        }),
-                        TypeDefinition::UnionDefinition(def) => todo!(),
-                        TypeDefinition::NativeType(_) => None,
-                    });
+                    return self.inspect_typename(prefix, scope);
                 }
 
                 let mut inner_scope = scope.capture();
@@ -167,12 +170,47 @@ impl Inspector {
 
         if self.is_inside(expr.loc) {
             match expr.as_ref() {
-                Ref(ident) => scope.lookup_local(ident).map(|src| Reference {
-                    name: Ident::clone(ident),
-                    script_type: src.cloned(),
-                    loc: src.loc,
-                }),
-                PrefixedName(ident, src) => todo!(),
+                Ref(ident) => scope
+                    .lookup_local(ident)
+                    .map(|src| Reference {
+                        name: Ident::clone(ident),
+                        script_type: src.cloned(),
+                        loc: src.loc,
+                    })
+                    .or_else(|| self.inspect_typename(ident, scope)),
+
+                PrefixedName(prefix, name) => {
+                    if let Some(typedef) = scope.types.get(prefix) {
+                        match typedef {
+                            TypeDefinition::RecDefinition(def) => todo!(),
+                            TypeDefinition::UnionDefinition(def) => {
+                                if self.is_inside(prefix.loc) {
+                                    Some(Reference {
+                                        name: def.name.cloned(),
+                                        // Would it be better to define a ScriptType::Type(TypeDefinition)??
+                                        script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                                        loc: def.name.loc,
+                                    })
+                                } else {
+                                    if let Some((_, var)) = def.find_variant(name) {
+                                        Some(Reference {
+                                            name: name.cloned(),
+                                            script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                                            loc: var.name.loc,
+                                        })
+
+                                        // Else methods...
+                                    } else {
+                                        None
+                                    }
+                                }
+                            }
+                            TypeDefinition::NativeType(_) => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
 
                 Access { subject, key } => {
                     if let Some(reference) = self.inspect_expr(subject, scope) {
@@ -192,6 +230,7 @@ impl Inspector {
                                 script_type: attr.cloned(),
                                 loc: attr.loc,
                             });
+                            // Else methods...
                         }
                         ScriptType::Tuple(tuple) => {
                             return tuple.lookup_named(key.as_ref()).map(|attr| Reference {
@@ -254,11 +293,26 @@ impl Inspector {
                     .inspect_expr(subject, scope)
                     .or_else(|| self.inspect_arguments(arguments, scope)),
 
-                // Match patterns contain no references
                 Matches(expr, _) => self.inspect_expr(expr, scope),
                 Match { expr, arms, .. } => self.inspect_expr(expr, scope).or_else(|| {
-                    arms.iter()
-                        .find_map(|arm| self.inspect_expr(&arm.expr, scope))
+                    let expr_type = self
+                        .validator
+                        .eval_expr(expr, scope)
+                        .map(Src::into_inner)
+                        .unwrap_or(ScriptType::Unknown);
+
+                    arms.iter().find_map(|arm| {
+                        self.inspect_match_pattern(&arm.pattern, &expr_type)
+                            .or_else(|| {
+                                let mut inner = scope.clone();
+                                let _ = self.validator.eval_match_pattern(
+                                    &arm.pattern,
+                                    &expr_type,
+                                    &mut inner,
+                                );
+                                self.inspect_expr(&arm.expr, &inner)
+                            })
+                    })
                 }),
 
                 Function(fun) => todo!(),
@@ -294,6 +348,131 @@ impl Inspector {
                 }
             }
         }
+    }
+
+    fn inspect_assignment(&self, lhs: &Src<Assignee>, expr_type: &ScriptType) -> Option<Reference> {
+        if self.is_inside(lhs.loc) {
+            match (&lhs.name, &lhs.pattern) {
+                (None, None) => None,
+                (Some(name), None) => Some(Reference {
+                    name: name.cloned(),
+                    script_type: expr_type.clone(),
+                    loc: name.loc,
+                }),
+                (_, Some(pattern)) => match expr_type {
+                    ScriptType::Tuple(tuple) => self.inspect_destruction(pattern, tuple),
+                    _ => None,
+                },
+            }
+        } else {
+            None
+        }
+    }
+
+    fn inspect_destruction(
+        &self,
+        pattern: &[Src<Assignee>],
+        tuple: &TupleType,
+    ) -> Option<Reference> {
+        let mut args = tuple.iter_args();
+
+        for assignee in pattern {
+            let opt_item = args.resolve(assignee.name.as_ref().map(Src::as_ref));
+
+            if self.is_inside(assignee.loc) {
+                return opt_item
+                    .as_ref()
+                    .and_then(|item| self.inspect_assignment(assignee, item));
+            }
+        }
+
+        None
+    }
+
+    fn inspect_match_pattern(
+        &mut self,
+        pattern: &Src<MatchPattern>,
+        expr_type: &ScriptType,
+    ) -> Option<Reference> {
+        match pattern.as_ref() {
+            MatchPattern::Discard => None,
+            MatchPattern::Literal(_) => None,
+
+            MatchPattern::Assignee(a) => Some(Reference {
+                name: a.clone(),
+                script_type: expr_type.flatten().clone(),
+                loc: pattern.loc,
+            }),
+
+            MatchPattern::FallibleOk(pattern) => expr_type
+                .as_fallible()
+                .ok()
+                .and_then(|(ok, _)| self.inspect_match_pattern(pattern, ok)),
+
+            MatchPattern::FallibleErr(_) => expr_type
+                .as_fallible()
+                .ok()
+                .and_then(|(_, err)| self.inspect_match_pattern(pattern, err)),
+
+            MatchPattern::Tuple(args_pattern) => expr_type
+                .flatten()
+                .as_tuple()
+                .and_then(|tuple| self.inspect_tuple_match_pattern(tuple, args_pattern)),
+
+            MatchPattern::Variant(prefix, name, args_pattern) => {
+                if let ScriptType::UnionInstance(def) = expr_type.flatten() {
+                    def.find_variant(name).and_then(|(_, var)| {
+                        if self.is_inside(name.loc) {
+                            Some(Reference {
+                                name: Ident::clone(&var.name),
+                                script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                                loc: var.name.loc,
+                            })
+                        } else {
+                            args_pattern.as_ref().and_then(|patterns| {
+                                var.params.as_ref().and_then(|params| {
+                                    self.inspect_tuple_match_pattern(params, patterns)
+                                })
+                            })
+                        }
+                    })
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn inspect_tuple_match_pattern(
+        &mut self,
+        tuple_type: &TupleType,
+        patterns: &[MatchPatternItem],
+    ) -> Option<Reference> {
+        let resolved = resolve_tuple_patterns(tuple_type, patterns).ok()?;
+
+        for (pattern, item) in resolved.iter().zip(tuple_type.items()) {
+            if self.is_inside(pattern.loc) {
+                return self.inspect_match_pattern(pattern, &item.value);
+            }
+        }
+
+        None
+    }
+
+    fn inspect_typename(&self, name: &Ident, scope: &Scope) -> Option<Reference> {
+        scope.types.get(name).and_then(|typedef| match typedef {
+            TypeDefinition::RecDefinition(def) => Some(Reference {
+                name: Ident::clone(&def.name),
+                script_type: ScriptType::RecInstance(Arc::clone(def)),
+                loc: def.name.loc,
+            }),
+            TypeDefinition::UnionDefinition(def) => Some(Reference {
+                name: Ident::clone(&def.name),
+                script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                loc: def.name.loc,
+            }),
+            TypeDefinition::NativeType(_) => None,
+        })
     }
 
     fn is_inside(&self, loc: Loc) -> bool {

@@ -250,7 +250,7 @@ impl TypeSpace {
                 let var = def
                     .variants
                     .iter()
-                    .find(|v| v.name == *name.as_ref())
+                    .find(|v| v.name.as_ref() == name.as_ref())
                     .ok_or_else(|| TypeError::invalid_pattern(script_type.clone(), pattern))?;
 
                 let fields = if let (Some(params), Some(patterns)) = (&var.params, patterns) {
@@ -285,9 +285,9 @@ fn full_union_variant_space(def: &UnionType) -> HashMap<Ident, Vec<TypeSpace>> {
 
     for variant in &def.variants {
         if let Some(params) = &variant.params {
-            variants.insert(variant.name.clone(), full_tuple_space(params));
+            variants.insert(variant.name.cloned(), full_tuple_space(params));
         } else {
-            variants.insert(variant.name.clone(), vec![]);
+            variants.insert(variant.name.cloned(), vec![]);
         }
     }
 

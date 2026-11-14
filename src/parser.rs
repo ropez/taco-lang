@@ -73,8 +73,8 @@ pub enum Statement {
 
 #[derive(Debug)]
 pub enum Expression {
-    Ref(Ident),
-    PrefixedName(Ident, Src<Ident>),
+    Ref(Src<Ident>),
+    PrefixedName(Src<Ident>, Src<Ident>),
     Literal(Literal),
     Arguments,
     String(Vec<Src<Expression>>),
@@ -548,7 +548,7 @@ impl<'a> Parser<'a> {
         let token = self.expect_token()?;
 
         let expr = match token.as_ref() {
-            TokenKind::Identifier(s) => self.handle_identifier_expr(s.clone(), token.loc, bp)?,
+            TokenKind::Identifier(s) => self.handle_identifier_expr(Src::new(s.clone(), token.loc), bp)?,
             TokenKind::Exclamation => {
                 // FIX continuation: !foo || bar
                 let expr = self.parse_expression(bp)?;
@@ -702,19 +702,19 @@ impl<'a> Parser<'a> {
 
     fn handle_identifier_expr(
         &mut self,
-        ident: Ident,
-        loc: Loc,
+        ident: Src<Ident>,
         bp: u32,
     ) -> Result<Src<Expression>> {
         if ident.as_str() == "_" {
-            return Err(ParseError::expected("identifier").at(loc));
+            return Err(ParseError::expected("identifier").at(ident.loc));
         }
         if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
             let name = self.expect_ident()?;
-            let loc = wrap_locations(loc, name.loc);
+            let loc = wrap_locations(ident.loc, name.loc);
             let expr = Src::new(Expression::PrefixedName(ident, name), loc);
             self.parse_continuation(expr, bp)
         } else {
+            let loc = ident.loc;
             let expr = Src::new(Expression::Ref(ident), loc);
             self.parse_continuation(expr, bp)
         }
@@ -1227,12 +1227,13 @@ impl<'a> Parser<'a> {
             if let Some(TokenKind::Identifier(name)) = p.iter.peek_kind()? {
                 let name = name.clone();
                 let t = p.expect_token()?;
+                let name = Src::new(name, t.loc);
 
                 if p.next_if_kind(&TokenKind::Colon)?.is_some() {
                     let value = p.parse_expression(0)?;
-                    Ok(ArgumentExpression::named(Src::new(name, t.loc), value))
+                    Ok(ArgumentExpression::named(name, value))
                 } else {
-                    let expr = p.handle_identifier_expr(name.clone(), t.loc, 0)?;
+                    let expr = p.handle_identifier_expr(name, 0)?;
 
                     Ok(ArgumentExpression::unnamed(expr))
                 }
@@ -1484,7 +1485,7 @@ impl<'a> Parser<'a> {
                                     expr
                                 }
                                 TokenKind::Identifier(n) => {
-                                    Src::new(Expression::Ref(Ident::clone(n)), token.loc)
+                                    Src::new(Expression::Ref(Src::new(n.clone(), token.loc)), token.loc)
                                 }
                                 TokenKind::Dollar => Src::new(
                                     Expression::Literal(Literal::Str("$".into())),

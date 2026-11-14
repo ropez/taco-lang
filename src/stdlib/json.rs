@@ -331,7 +331,7 @@ fn parse_untagged_union(
     parse_bail!(
         "No matching variant found for {} in {}",
         val.stringify().unwrap_or_default(),
-        def.name
+        def.name.as_ref()
     );
 }
 
@@ -358,7 +358,7 @@ fn parse_tagged_union(
         }
         JsonValue::Object(o) => {
             if o.len() != 1 {
-                parse_bail!("Expected exactly one variant for: {}", def.name);
+                parse_bail!("Expected exactly one variant for: {}", def.name.as_ref());
             }
 
             let Some((name, value)) = o.iter().next() else {

@@ -67,6 +67,10 @@ impl<T> Src<T> {
     pub(crate) fn new(expr: T, loc: Loc) -> Self {
         Self { inner: expr, loc }
     }
+
+    pub(crate) fn void(expr: impl Into<T>) -> Self {
+        Self { inner: expr.into(), loc: Loc::void() }
+    }
 }
 
 impl<T> AsRef<T> for Src<T> {

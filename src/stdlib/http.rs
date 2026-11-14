@@ -12,6 +12,7 @@ use crate::{
     error::{ScriptError, ScriptResult, TypeResult},
     ident::Ident,
     interpreter::Interpreter,
+    lexer::Src,
     native::{
         NativeFunction, NativeMethod, NativeMethodRef, NativeType, NativeTypeRef, NativeValue,
     },
@@ -24,12 +25,12 @@ mod tls_stream;
 
 pub fn build(builder: &mut Builder) {
     let http_error = UnionType::new(
-        "HttpError",
+        Src::void("HttpError"),
         vec![
-            UnionVariantType::new("UrlError", None),
-            UnionVariantType::new("TlsError", None),
-            UnionVariantType::new("NetworkUnreachable", None),
-            UnionVariantType::new("ConnectionRefused", None),
+            UnionVariantType::new(Src::void("UrlError"), None),
+            UnionVariantType::new(Src::void("TlsError"), None),
+            UnionVariantType::new(Src::void("NetworkUnreachable"), None),
+            UnionVariantType::new(Src::void("ConnectionRefused"), None),
         ],
     );
     builder.add_union("HttpError", Arc::clone(&http_error));
