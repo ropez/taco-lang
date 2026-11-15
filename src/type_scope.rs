@@ -6,12 +6,12 @@ use crate::{
     lexer::{Loc, Src},
     native::NativeTypeRef,
     parser::{
-        AttributeExpression, Expression, Function, Literal, ParamExpression, Record,
-        TypeExpression, UnionExpression,
+        AttributeExpression, EnumExpression, Expression, Function, Literal, ParamExpression,
+        Record, TypeExpression, UnionExpression,
     },
     script_type::{
-        FunctionType, RecType, ScriptType, TupleItemType, TupleType, TypeAttribute, UnionType,
-        UnionVariantType,
+        EnumType, EnumValue, FunctionType, RecType, ScriptType, TupleItemType, TupleType,
+        TypeAttribute, UnionType, UnionVariantType,
     },
     script_value::{ScriptValue, Tuple, TupleItem},
 };
@@ -20,6 +20,7 @@ use crate::{
 pub enum TypeDefinition {
     RecDefinition(Arc<RecType>),
     UnionDefinition(Arc<UnionType>),
+    EnumDefinition(Arc<EnumType>),
     NativeType(NativeTypeRef),
 }
 
@@ -136,6 +137,20 @@ impl TypeValidator {
         );
 
         TypeDefinition::UnionDefinition(union_type)
+    }
+
+    pub(crate) fn eval_enum(&mut self, def: &EnumExpression, scope: &TypeScope) -> TypeDefinition {
+        let values: Vec<_> = def
+            .values
+            .iter()
+            .map(|v| EnumValue {
+                name: v.name.clone(),
+                value: self.try_static_eval(&v.expr),
+            })
+            .collect();
+        let enum_type =
+            EnumType::new_with_attrs(def.name.clone(), values, self.eval_type_attrs(&def.attrs));
+        TypeDefinition::EnumDefinition(enum_type)
     }
 
     pub(crate) fn eval_params(

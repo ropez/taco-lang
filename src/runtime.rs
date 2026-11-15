@@ -53,7 +53,11 @@ impl Runtime {
         self.methods.get(&(ns.clone(), name.clone())).cloned()
     }
 
-    pub(crate) fn lookup_type_method(&self, subject: &ScriptType, name: &Ident) -> Option<NativeMethodRef> {
+    pub(crate) fn lookup_type_method(
+        &self,
+        subject: &ScriptType,
+        name: &Ident,
+    ) -> Option<NativeMethodRef> {
         let ns = match subject {
             ScriptType::Int => global::INT.into(),
             ScriptType::Str => global::STRING.into(),
@@ -72,7 +76,11 @@ impl Runtime {
         self.get_method(&ns, name)
     }
 
-    pub(crate) fn lookup_value_method(&self, subject: &ScriptValue, name: &Ident) -> Option<NativeMethodRef> {
+    pub(crate) fn lookup_value_method(
+        &self,
+        subject: &ScriptValue,
+        name: &Ident,
+    ) -> Option<NativeMethodRef> {
         let ns = match subject {
             ScriptValue::Int(_) => global::INT.into(),
             ScriptValue::String { .. } => global::STRING.into(),

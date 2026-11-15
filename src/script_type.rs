@@ -7,7 +7,7 @@ use crate::{
     lexer::{Loc, Src},
     native::{NativeFunctionRef, NativeMethodRef, NativeType, NativeTypeMethodRef, NativeTypeRef},
     parser::Function,
-    script_value::Tuple,
+    script_value::{ScriptValue, Tuple},
     type_scope::TypeDefinition,
     validate::Scope,
 };
@@ -25,7 +25,12 @@ pub enum ScriptType {
     List(Box<ScriptType>),
     Tuple(TupleType),
     RecInstance(Arc<RecType>),
+
     UnionInstance(Arc<UnionType>),
+    EnumInstance(Arc<EnumType>),
+
+    // This is the type of the 'factory' function for creating a union instance.
+    // Maybe it's not necessary, as we can map the type to Function instead.
     UnionVariant {
         params: TupleType,
         def: Arc<UnionType>,
@@ -92,6 +97,7 @@ impl ScriptType {
             (ScriptType::Tuple(l), ScriptType::RecInstance(rec)) => l.accepts(&rec.params),
             (ScriptType::UnionInstance(l), ScriptType::UnionInstance(r)) => Arc::ptr_eq(l, r),
             (ScriptType::UnionInstance(_), ScriptType::UnionVariant { .. }) => false,
+            (ScriptType::EnumInstance(l), ScriptType::EnumInstance(r)) => Arc::ptr_eq(l, r),
             (ScriptType::RecInstance(l), ScriptType::RecInstance(r)) => Arc::ptr_eq(l, r),
             (ScriptType::Function(l), rhs) => {
                 if let Ok(rp) = rhs.as_callable_params(&l.params)
@@ -268,6 +274,7 @@ impl From<&TypeDefinition> for ScriptType {
         match value {
             TypeDefinition::RecDefinition(def) => ScriptType::RecInstance(Arc::clone(def)),
             TypeDefinition::UnionDefinition(def) => ScriptType::UnionInstance(Arc::clone(def)),
+            TypeDefinition::EnumDefinition(def) => ScriptType::EnumInstance(Arc::clone(def)),
             TypeDefinition::NativeType(n) => ScriptType::Native(n.clone()),
         }
     }
@@ -284,6 +291,7 @@ impl fmt::Display for ScriptType {
             Self::UnionVariant { def, params } => {
                 write!(f, "fun{params}: {}", def.name.as_ref())
             }
+            Self::EnumInstance(def) => write!(f, "{}", def.name.as_ref()),
             Self::EmptyList => write!(f, "[]"),
             Self::List(inner) => write!(f, "[{inner}]"),
             Self::Opt(inner) => write!(f, "{inner}?"),
@@ -406,6 +414,45 @@ impl UnionVariantType {
             attrs: attrs.into(),
         }
     }
+}
+
+#[derive(Debug)]
+pub struct EnumType {
+    pub(crate) name: Src<Ident>,
+    pub(crate) values: Vec<EnumValue>,
+    pub(crate) attrs: TypeAttrs,
+}
+
+impl EnumType {
+    pub fn new(name: Src<Ident>, values: impl Into<Vec<EnumValue>>) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            values: values.into(),
+            attrs: TypeAttrs::new(),
+        })
+    }
+
+    pub fn new_with_attrs(
+        name: Src<Ident>,
+        values: impl Into<Vec<EnumValue>>,
+        attrs: impl Into<TypeAttrs>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            values: values.into(),
+            attrs: attrs.into(),
+        })
+    }
+
+    pub fn find_value(&self, name: &Ident) -> Option<&EnumValue> {
+        self.values.iter().find(|v| v.name.as_ref() == name)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumValue {
+    pub name: Src<Ident>,
+    pub value: ScriptValue,
 }
 
 #[derive(Debug, Clone)]

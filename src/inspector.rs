@@ -3,7 +3,10 @@ use std::sync::Arc;
 use crate::{
     ident::Ident,
     lexer::{Loc, Src},
-    parser::{Assignee, CallExpression, Expression, MatchPattern, MatchPatternItem, Statement},
+    parser::{
+        Assignee, CallExpression, Expression, MatchPattern, MatchPatternItem, Statement,
+        TypeExpression,
+    },
     pattern_matching::resolve_tuple_patterns,
     runtime::Runtime,
     script_type::{ScriptType, TupleType},
@@ -187,22 +190,35 @@ impl Inspector {
                                 if self.is_inside(prefix.loc) {
                                     Some(Reference {
                                         name: def.name.cloned(),
-                                        // Would it be better to define a ScriptType::Type(TypeDefinition)??
                                         script_type: ScriptType::UnionInstance(Arc::clone(def)),
                                         loc: def.name.loc,
                                     })
                                 } else {
-                                    if let Some((_, var)) = def.find_variant(name) {
-                                        Some(Reference {
-                                            name: name.cloned(),
-                                            script_type: ScriptType::UnionInstance(Arc::clone(def)),
-                                            loc: var.name.loc,
-                                        })
+                                    def.find_variant(name).map(|(_, var)| Reference {
+                                        name: name.cloned(),
+                                        script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                                        loc: var.name.loc,
+                                    })
 
-                                        // Else methods...
-                                    } else {
-                                        None
-                                    }
+                                    // else: methods
+                                }
+                            }
+                            TypeDefinition::EnumDefinition(def) => {
+                                if self.is_inside(prefix.loc) {
+                                    Some(Reference {
+                                        name: def.name.cloned(),
+                                        script_type: ScriptType::EnumInstance(Arc::clone(def)),
+                                        loc: def.name.loc,
+                                    })
+                                } else {
+                                    def.find_value(name).map(|val| Reference {
+                                        name: val.name.cloned(),
+                                        // FIXME Should use/include the underlaying type
+                                        script_type: ScriptType::EnumInstance(Arc::clone(def)),
+                                        loc: val.name.loc,
+                                    })
+
+                                    // else: methods
                                 }
                             }
                             TypeDefinition::NativeType(_) => None,
@@ -469,6 +485,11 @@ impl Inspector {
             TypeDefinition::UnionDefinition(def) => Some(Reference {
                 name: Ident::clone(&def.name),
                 script_type: ScriptType::UnionInstance(Arc::clone(def)),
+                loc: def.name.loc,
+            }),
+            TypeDefinition::EnumDefinition(def) => Some(Reference {
+                name: Ident::clone(&def.name),
+                script_type: ScriptType::EnumInstance(Arc::clone(def)),
                 loc: def.name.loc,
             }),
             TypeDefinition::NativeType(_) => None,

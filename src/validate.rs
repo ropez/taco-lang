@@ -288,6 +288,13 @@ impl Validator {
                     .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 self.collect_errors(tv);
             }
+            Statement::Enum(def) => {
+                let mut tv = TypeValidator::new();
+                scope
+                    .types
+                    .insert(def.name.as_ref(), tv.eval_enum(def, &scope.types));
+                self.collect_errors(tv);
+            }
             Statement::Iteration {
                 assignee,
                 iterable,
@@ -538,6 +545,17 @@ impl Validator {
                             // or without (instance) here. Let's just go with unknown!
                             Ok(ScriptType::Unknown)
                         }
+                    } else if let TypeDefinition::EnumDefinition(def) = typedef {
+                        if def.find_value(name).is_none() {
+                            self.emit_err(
+                                TypeError::new(TypeErrorKind::UndefinedVariant {
+                                    type_name: def.name.cloned(),
+                                    variant_name: name.cloned(),
+                                })
+                                .at(expr.loc),
+                            );
+                        }
+                        Ok(ScriptType::EnumInstance(Arc::clone(def)))
                     } else {
                         self.emit_err(
                             TypeError::new(TypeErrorKind::UndefinedMethod {
@@ -1310,8 +1328,8 @@ impl Validator {
     }
 
     // Check that all the given types are "compatible", meaning that it's possible
-    // to construct a [list] containing elements of these types. Return the type
-    // the element type that such a list would have.
+    // to construct a [list] containing elements of these types. Return the element type
+    // that such a list would have.
     // Locations are included for error formatting. The returned tuple contains
     // the location of the first found element with the returned type.
     fn most_specific_type(&mut self, types: &[Src<ScriptType>]) -> Option<Src<ScriptType>> {

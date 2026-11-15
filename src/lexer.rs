@@ -69,7 +69,10 @@ impl<T> Src<T> {
     }
 
     pub(crate) fn void(expr: impl Into<T>) -> Self {
-        Self { inner: expr.into(), loc: Loc::void() }
+        Self {
+            inner: expr.into(),
+            loc: Loc::void(),
+        }
     }
 }
 
@@ -154,6 +157,7 @@ pub enum TokenKind {
     In,
     Rec,
     Union,
+    Enum,
     Match,
     Assert,
     Spawn,
@@ -308,6 +312,7 @@ impl<'a> Tokenizer<'a> {
                         "in" => Some(self.produce(TokenKind::In)),
                         "rec" => Some(self.produce(TokenKind::Rec)),
                         "union" => Some(self.produce(TokenKind::Union)),
+                        "enum" => Some(self.produce(TokenKind::Enum)),
                         "match" => Some(self.produce(TokenKind::Match)),
                         "assert" => Some(self.produce(TokenKind::Assert)),
                         "spawn" => Some(self.produce(TokenKind::Spawn)),

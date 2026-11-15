@@ -134,6 +134,9 @@ fn parse_default(typedef: &TypeDefinition, input: &str) -> Result<ScriptValue, P
         TypeDefinition::UnionDefinition(_) => Err(ParseError::new(
             "Default parser doesn't support union parsing",
         )),
+        TypeDefinition::EnumDefinition(_) => Err(ParseError::new(
+            "Default parser doesn't support enum parsing",
+        )),
         TypeDefinition::NativeType(n) => Err(ParseError::new(format!(
             "Default parser doesn't support {}",
             n.name()

@@ -229,7 +229,10 @@ fn handle_request(
             if let Some((range, reference)) = inspect(state, &params)? {
                 let content = format!(
                     "{}: `{}`\n\nDefined at: line {}, col {}",
-                    reference.name, reference.script_type, range.start.line + 1, range.start.character + 1
+                    reference.name,
+                    reference.script_type,
+                    range.start.line + 1,
+                    range.start.character + 1
                 );
 
                 serde_json::to_value(Hover {

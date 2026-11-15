@@ -51,7 +51,10 @@ impl NativeMethod for WithMethod {
         let mut items = Vec::new();
         for p in formal.items() {
             if let Some(name) = &p.name {
-                items.push(TupleItemType::new(Some(name.clone()), p.value.as_optional()))
+                items.push(TupleItemType::new(
+                    Some(name.clone()),
+                    p.value.as_optional(),
+                ))
             }
         }
 

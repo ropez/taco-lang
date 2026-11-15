@@ -184,6 +184,12 @@ impl Interpreter {
                         .types
                         .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 }
+                Statement::Enum(def) => {
+                    let mut tv = TypeValidator::new();
+                    scope
+                        .types
+                        .insert(def.name.as_ref(), tv.eval_enum(def, &scope.types));
+                }
                 Statement::Iteration {
                     assignee,
                     iterable,
@@ -424,48 +430,47 @@ impl Interpreter {
                 }
             }
             Expression::PrefixedName(prefix, name) => {
-                match scope.types.get(prefix) {
-                    Some(typedef) => {
-                        let qualified_name = Ident::qualified_name(prefix, name);
-                        if let Some(v) = scope.locals.get(&qualified_name) {
-                            v.clone()
-                        } else if let Some(method) = self.runtime.get_type_method(name) {
-                            ScriptValue::NativeTypeMethodBound(method, typedef.clone())
-                        } else if let TypeDefinition::UnionDefinition(v) = typedef {
-                            if let Some((index, variant)) = v
-                                .variants
-                                .iter()
-                                .enumerate()
-                                .find(|(_, v)| v.name.as_ref() == name.as_ref())
-                            {
-                                if variant.params.is_none() {
-                                    ScriptValue::Union {
-                                        def: Arc::clone(v),
-                                        index,
-                                        value: Arc::new(Tuple::identity()),
-                                    }
-                                } else {
-                                    ScriptValue::UnionVariant {
-                                        def: Arc::clone(v),
-                                        index,
-                                    }
+                // XXX Little bit hackish to re-combine the full name like this
+                let qualified_name = Ident::qualified_name(prefix, name);
+
+                if let Some(value) = scope.locals.get(&qualified_name) {
+                    value.clone()
+                } else if let Some(typedef) = scope.types.get(prefix) {
+                    if let Some(method) = self.runtime.get_type_method(name) {
+                        ScriptValue::NativeTypeMethodBound(method, typedef.clone())
+                    } else if let TypeDefinition::UnionDefinition(v) = typedef {
+                        if let Some((index, variant)) = v
+                            .variants
+                            .iter()
+                            .enumerate()
+                            .find(|(_, v)| v.name.as_ref() == name.as_ref())
+                        {
+                            if variant.params.is_none() {
+                                ScriptValue::Union {
+                                    def: Arc::clone(v),
+                                    index,
+                                    value: Arc::new(Tuple::identity()),
                                 }
                             } else {
-                                panic!("Union variant not found: {name:?} in {prefix:?}");
+                                ScriptValue::UnionVariant {
+                                    def: Arc::clone(v),
+                                    index,
+                                }
                             }
                         } else {
-                            panic!("Unexpected expression {qualified_name}")
+                            panic!("Union variant not found: {name:?} in {prefix:?}");
                         }
-                    }
-                    _ => {
-                        // XXX Little bit hackish to re-combine the full name like this
-                        let qualified_name = Ident::qualified_name(prefix, name);
-                        if let Some(value) = scope.locals.get(&qualified_name) {
-                            value.clone()
+                    } else if let TypeDefinition::EnumDefinition(def) = typedef {
+                        if let Some(val) = def.find_value(name) {
+                            ScriptValue::clone(&val.value)
                         } else {
-                            panic!("Name not found: {qualified_name}")
+                            panic!("Enum value not found: {name:?} in {prefix:?}");
                         }
+                    } else {
+                        panic!("Unexpected expression {qualified_name}")
                     }
+                } else {
+                    panic!("Name not found: {qualified_name}")
                 }
             }
             Expression::Access { subject, key } => {

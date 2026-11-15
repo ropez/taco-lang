@@ -61,6 +61,7 @@ pub enum Statement {
 
     Rec(Arc<Record>),
     Union(Arc<UnionExpression>),
+    Enum(Arc<EnumExpression>),
 
     Return(Option<Src<Expression>>),
     Assert(Src<Expression>),
@@ -228,6 +229,19 @@ pub struct VariantExpression {
     pub(crate) name: Src<Ident>,
     pub(crate) params: Option<Src<Vec<ParamExpression>>>,
     pub(crate) attrs: Vec<Src<AttributeExpression>>,
+}
+
+#[derive(Debug)]
+pub struct EnumExpression {
+    pub(crate) name: Src<Ident>,
+    pub(crate) values: Vec<EnumValueExpression>,
+    pub(crate) attrs: Vec<Src<AttributeExpression>>,
+}
+
+#[derive(Debug)]
+pub struct EnumValueExpression {
+    pub(crate) name: Src<Ident>,
+    pub(crate) expr: Box<Src<Expression>>,
 }
 
 #[derive(Debug, Clone)]
@@ -533,6 +547,26 @@ impl<'a> Parser<'a> {
                     ast.push(Statement::Union(rec));
                 }
 
+                TokenKind::Enum => {
+                    self.expect_kind(TokenKind::Enum)?;
+                    let name = self.expect_ident()?;
+                    let values = self.parse_enum_values()?;
+
+                    let mut attrs = Vec::new();
+                    while let Some(attr) = self.try_parse_type_attr()? {
+                        attrs.push(attr);
+                    }
+
+                    self.expect_end_of_line()?;
+
+                    let expression = Arc::new(EnumExpression {
+                        name,
+                        values,
+                        attrs,
+                    });
+                    ast.push(Statement::Enum(expression));
+                }
+
                 // Everything else is an expression
                 _ => {
                     let expr = self.parse_expression(0)?;
@@ -548,7 +582,9 @@ impl<'a> Parser<'a> {
         let token = self.expect_token()?;
 
         let expr = match token.as_ref() {
-            TokenKind::Identifier(s) => self.handle_identifier_expr(Src::new(s.clone(), token.loc), bp)?,
+            TokenKind::Identifier(s) => {
+                self.handle_identifier_expr(Src::new(s.clone(), token.loc), bp)?
+            }
             TokenKind::Exclamation => {
                 // FIX continuation: !foo || bar
                 let expr = self.parse_expression(bp)?;
@@ -700,11 +736,7 @@ impl<'a> Parser<'a> {
             .transpose()
     }
 
-    fn handle_identifier_expr(
-        &mut self,
-        ident: Src<Ident>,
-        bp: u32,
-    ) -> Result<Src<Expression>> {
+    fn handle_identifier_expr(&mut self, ident: Src<Ident>, bp: u32) -> Result<Src<Expression>> {
         if ident.as_str() == "_" {
             return Err(ParseError::expected("identifier").at(ident.loc));
         }
@@ -1222,6 +1254,24 @@ impl<'a> Parser<'a> {
         Ok(variants)
     }
 
+    fn parse_enum_values(&mut self) -> Result<Vec<EnumValueExpression>> {
+        self.expect_kind(TokenKind::LeftBrace)?;
+        let variants = self.parse_inner_list(TokenKind::RightBrace, |p| {
+            let name = p.expect_ident()?;
+            p.expect_kind(TokenKind::Assign)?;
+
+            let expr = p.parse_expression(0)?;
+
+            Ok(EnumValueExpression {
+                name,
+                expr: expr.into(),
+            })
+        })?;
+        self.expect_kind(TokenKind::RightBrace)?;
+
+        Ok(variants)
+    }
+
     fn parse_inner_args(&mut self) -> Result<Vec<ArgumentExpression>> {
         let args = self.parse_inner_list(TokenKind::RightParen, |p| {
             if let Some(TokenKind::Identifier(name)) = p.iter.peek_kind()? {
@@ -1484,9 +1534,10 @@ impl<'a> Parser<'a> {
                                     self.expect_kind(TokenKind::RightBrace)?;
                                     expr
                                 }
-                                TokenKind::Identifier(n) => {
-                                    Src::new(Expression::Ref(Src::new(n.clone(), token.loc)), token.loc)
-                                }
+                                TokenKind::Identifier(n) => Src::new(
+                                    Expression::Ref(Src::new(n.clone(), token.loc)),
+                                    token.loc,
+                                ),
                                 TokenKind::Dollar => Src::new(
                                     Expression::Literal(Literal::Str("$".into())),
                                     token.loc,
