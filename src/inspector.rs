@@ -18,7 +18,8 @@ use crate::{
 pub struct Reference {
     pub name: Ident,
     pub script_type: ScriptType,
-    pub loc: Loc,
+    pub ref_loc: Loc,
+    pub def_loc: Loc,
 }
 
 pub(crate) struct Inspector {
@@ -131,11 +132,35 @@ impl Inspector {
 
                 self.inspect_block(body, inner_scope)
             }
-            Statement::FunctionDefinition { prefix, fun, .. } => {
+            Statement::FunctionDefinition { prefix, name, fun } => {
                 if let Some(prefix) = prefix
                     && self.is_inside(prefix.loc)
                 {
                     return self.inspect_typename(prefix, scope);
+                }
+
+                if self.is_inside(name.loc) {
+                    // Return type of function
+                    return None;
+                }
+
+                // Parameters...
+                if self.is_inside(fun.params.loc) {
+                    for param in fun.params.as_ref() {
+                        if param.name.as_ref().is_some_and(|n| self.is_inside(n.loc))
+                            || self.is_inside(param.type_expr.loc)
+                        {
+                            // XXX Create something like inspect_type_expr...
+                            return match param.type_expr.as_ref() {
+                                TypeExpression::TypeName(name) => {
+                                    self.inspect_typename(name, scope)
+                                }
+                                _ => None,
+                            };
+                        }
+                    }
+
+                    return None;
                 }
 
                 let mut inner_scope = scope.capture();
@@ -159,9 +184,6 @@ impl Inspector {
                 // below in the script. We would need the same type of trickery here that we have
                 // inside validator. Since we're using validator, we are already doing a lot of the
                 // plumbing. Maybe we simply need to traverse into the function body when called...
-                //
-                // However, the same call can refer to different functions, depending on where the
-                // callee was called from!! This would be very useful to support!
                 self.inspect_block(&fun.body, inner_scope)
             }
             _ => None,
@@ -178,7 +200,8 @@ impl Inspector {
                     .map(|src| Reference {
                         name: Ident::clone(ident),
                         script_type: src.cloned(),
-                        loc: src.loc,
+                        ref_loc: ident.loc,
+                        def_loc: src.loc,
                     })
                     .or_else(|| self.inspect_typename(ident, scope)),
 
@@ -191,13 +214,15 @@ impl Inspector {
                                     Some(Reference {
                                         name: def.name.cloned(),
                                         script_type: ScriptType::UnionInstance(Arc::clone(def)),
-                                        loc: def.name.loc,
+                                        ref_loc: prefix.loc,
+                                        def_loc: def.name.loc,
                                     })
                                 } else {
                                     def.find_variant(name).map(|(_, var)| Reference {
                                         name: name.cloned(),
                                         script_type: ScriptType::UnionInstance(Arc::clone(def)),
-                                        loc: var.name.loc,
+                                        ref_loc: name.loc,
+                                        def_loc: var.name.loc,
                                     })
 
                                     // else: methods
@@ -208,14 +233,16 @@ impl Inspector {
                                     Some(Reference {
                                         name: def.name.cloned(),
                                         script_type: ScriptType::EnumInstance(Arc::clone(def)),
-                                        loc: def.name.loc,
+                                        ref_loc: prefix.loc,
+                                        def_loc: def.name.loc,
                                     })
                                 } else {
                                     def.find_value(name).map(|val| Reference {
                                         name: val.name.cloned(),
                                         // FIXME Should use/include the underlaying type
                                         script_type: ScriptType::EnumInstance(Arc::clone(def)),
-                                        loc: val.name.loc,
+                                        ref_loc: name.loc,
+                                        def_loc: val.name.loc,
                                     })
 
                                     // else: methods
@@ -244,7 +271,8 @@ impl Inspector {
                             return rec.params.lookup_named(key.as_ref()).map(|attr| Reference {
                                 name: Ident::qualified_name(&rec.name, key.as_ref()),
                                 script_type: attr.cloned(),
-                                loc: attr.loc,
+                                ref_loc: key.loc,
+                                def_loc: attr.loc,
                             });
                             // Else methods...
                         }
@@ -252,7 +280,8 @@ impl Inspector {
                             return tuple.lookup_named(key.as_ref()).map(|attr| Reference {
                                 name: key.cloned(),
                                 script_type: attr.cloned(),
-                                loc: attr.loc,
+                                ref_loc: key.loc,
+                                def_loc: attr.loc,
                             });
                         }
                         _ => (),
@@ -340,9 +369,9 @@ impl Inspector {
 
     fn inspect_arguments(&mut self, args: &CallExpression, scope: &Scope) -> Option<Reference> {
         match args {
-            CallExpression::Inline(src) => {
-                if self.is_inside(src.loc) {
-                    src.as_ref().iter().find_map(|arg|
+            CallExpression::Inline(inline) => {
+                if self.is_inside(inline.loc) {
+                    inline.as_ref().iter().find_map(|arg|
                         // XXX Check arg.name -> Go to function definition
                         self.inspect_expr(&arg.expr, scope))
                 } else {
@@ -373,7 +402,8 @@ impl Inspector {
                 (Some(name), None) => Some(Reference {
                     name: name.cloned(),
                     script_type: expr_type.clone(),
-                    loc: name.loc,
+                    ref_loc: lhs.loc,
+                    def_loc: name.loc,
                 }),
                 (_, Some(pattern)) => match expr_type {
                     ScriptType::Tuple(tuple) => self.inspect_destruction(pattern, tuple),
@@ -417,7 +447,8 @@ impl Inspector {
             MatchPattern::Assignee(a) => Some(Reference {
                 name: a.clone(),
                 script_type: expr_type.flatten().clone(),
-                loc: pattern.loc,
+                ref_loc: pattern.loc,
+                def_loc: pattern.loc,
             }),
 
             MatchPattern::FallibleOk(pattern) => expr_type
@@ -442,7 +473,8 @@ impl Inspector {
                             Some(Reference {
                                 name: Ident::clone(&var.name),
                                 script_type: ScriptType::UnionInstance(Arc::clone(def)),
-                                loc: var.name.loc,
+                                ref_loc: name.loc,
+                                def_loc: var.name.loc,
                             })
                         } else {
                             args_pattern.as_ref().and_then(|patterns| {
@@ -475,22 +507,25 @@ impl Inspector {
         None
     }
 
-    fn inspect_typename(&self, name: &Ident, scope: &Scope) -> Option<Reference> {
+    fn inspect_typename(&self, name: &Src<Ident>, scope: &Scope) -> Option<Reference> {
         scope.types.get(name).and_then(|typedef| match typedef {
             TypeDefinition::RecDefinition(def) => Some(Reference {
                 name: Ident::clone(&def.name),
                 script_type: ScriptType::RecInstance(Arc::clone(def)),
-                loc: def.name.loc,
+                ref_loc: name.loc,
+                def_loc: def.name.loc,
             }),
             TypeDefinition::UnionDefinition(def) => Some(Reference {
                 name: Ident::clone(&def.name),
                 script_type: ScriptType::UnionInstance(Arc::clone(def)),
-                loc: def.name.loc,
+                ref_loc: name.loc,
+                def_loc: def.name.loc,
             }),
             TypeDefinition::EnumDefinition(def) => Some(Reference {
                 name: Ident::clone(&def.name),
                 script_type: ScriptType::EnumInstance(Arc::clone(def)),
-                loc: def.name.loc,
+                ref_loc: name.loc,
+                def_loc: def.name.loc,
             }),
             TypeDefinition::NativeType(_) => None,
         })

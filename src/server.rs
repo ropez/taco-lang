@@ -212,7 +212,7 @@ fn handle_request(
             let params: GotoDefinitionParams = serde_json::from_value(req.params)?;
             let params = params.text_document_position_params;
 
-            if let Some((range, _)) = inspect(state, &params)? {
+            if let Some((_, range, _)) = inspect(state, &params)? {
                 serde_json::to_value(GotoDefinitionResponse::Scalar(Location {
                     uri: params.text_document.uri, // Can be a different file in most languages
                     range,
@@ -226,18 +226,18 @@ fn handle_request(
             let params: HoverParams = serde_json::from_value(req.params)?;
             let params = params.text_document_position_params;
 
-            if let Some((range, reference)) = inspect(state, &params)? {
+            if let Some((ref_range, def_range, reference)) = inspect(state, &params)? {
                 let content = format!(
                     "{}: `{}`\n\nDefined at: line {}, col {}",
                     reference.name,
                     reference.script_type,
-                    range.start.line + 1,
-                    range.start.character + 1
+                    def_range.start.line + 1,
+                    def_range.start.character + 1
                 );
 
                 serde_json::to_value(Hover {
                     contents: HoverContents::Scalar(MarkedString::String(content.to_string())),
-                    range: None, // XXX Is this the reference or the referee?
+                    range: Some(ref_range),
                 })?
             } else {
                 Value::Null
@@ -252,7 +252,7 @@ fn handle_request(
 fn inspect(
     state: &RwLock<HashMap<Uri, DocumentContext>>,
     params: &TextDocumentPositionParams,
-) -> Result<Option<(Range, Reference)>, Box<dyn Error>> {
+) -> Result<Option<(Range, Range, Reference)>, Box<dyn Error>> {
     let s = state.read().map_err(|_| ServerError::new("Conflict"))?;
 
     let ctx = s
@@ -270,9 +270,13 @@ fn inspect(
     let runtime = setup(stderr());
     let mut inspector = Inspector::new(runtime, offset);
 
-    Ok(inspector
-        .inspect(&ast)
-        .map(|reference| (loc_to_range(&ctx.text, reference.loc), reference)))
+    Ok(inspector.inspect(&ast).map(|reference| {
+        (
+            loc_to_range(&ctx.text, reference.ref_loc),
+            loc_to_range(&ctx.text, reference.def_loc),
+            reference,
+        )
+    }))
 }
 
 fn pos_to_offset(source: &str, pos: Position) -> Option<usize> {
