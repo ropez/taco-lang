@@ -129,11 +129,15 @@ fn run_test_file(path: &Path) -> io::Result<TestStats> {
     let test_stats = match run_tests(&src) {
         Ok(stats) => stats,
         Err(err) => {
-            eprintln!("{err}");
-            TestStats::error(TestError {
-                file_name: path.into(),
-                error: err.to_string(),
-            })
+            let mut stats = TestStats::default();
+            for err in err {
+                eprintln!("{err}");
+                stats.errors.push(TestError {
+                    file_name: path.into(),
+                    error: err.to_string(),
+                });
+            }
+            stats
         }
     };
 

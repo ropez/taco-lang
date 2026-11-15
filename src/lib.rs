@@ -106,18 +106,22 @@ where
     Ok(())
 }
 
-pub fn check(src: &str) -> Result<(), Error> {
+pub fn check(src: &str) -> Result<(), Vec<Error>> {
     let out = OutputAdapter::new();
     let runtime = setup(out);
 
     let ast = Parser::new(src)
         .parse()
-        .map_err(|err| err.into_source_error(src))?;
+        .map_err(|err| vec![err.into_source_error(src)])?;
 
     let errors = Validator::new(runtime).validate(&ast);
 
-    // XXX TODO Handle errors
-    // .map_err(|err| err.into_source_error(src))?;
+    if !errors.is_empty() {
+        return Err(errors
+            .into_iter()
+            .map(|err| err.into_source_error(src))
+            .collect());
+    }
 
     Ok(())
 }
@@ -159,24 +163,28 @@ impl TestStats {
     }
 }
 
-pub fn run_tests(src: &str) -> Result<TestStats, Error> {
+pub fn run_tests(src: &str) -> Result<TestStats, Vec<Error>> {
     let stdout = OutputAdapter::new();
 
     let runtime = setup(stdout.clone());
 
     let ast = Parser::new(src)
         .parse()
-        .map_err(|err| err.into_source_error(src))?;
+        .map_err(|err| vec![err.into_source_error(src)])?;
 
     let errors = Validator::new(runtime.clone()).validate(&ast);
 
-    // XXX TODO Handle errors
-    // .map_err(|err| err.into_source_error(src))?;
+    if !errors.is_empty() {
+        return Err(errors
+            .into_iter()
+            .map(|err| err.into_source_error(src))
+            .collect());
+    }
 
     let interpreter = Interpreter::new(runtime);
     let exported = interpreter
         .execute(&ast)
-        .map_err(|err| err.into_source_error(src))?;
+        .map_err(|err| vec![err.into_source_error(src)])?;
 
     let mut stats = TestStats::default();
     for (ident, value) in exported {
