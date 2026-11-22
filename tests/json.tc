@@ -30,6 +30,15 @@ fun test_mixed_values() {
     assert parsed == orig
 }
 
+fun test_optional() {
+    rec Foo(a: int?, b: int?)
+
+    input = """{ "a": 123, "b": null }""".as_json()
+
+    parsed = Foo::parse(input)!
+    assert parsed == Foo(123, None)
+}
+
 fun test_serialization_with_attrs() {
     rec Foo(
         x: int @json(name: "taco")

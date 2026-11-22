@@ -115,6 +115,14 @@ pub(crate) fn from_json_value(
             }
         }
         ScriptType::UnionInstance(e) => parse_union(e, val)?,
+        ScriptType::Opt(inner) => {
+            if val.is_null() {
+                ScriptValue::Opt(None)
+            } else {
+                let v = from_json_value(inner, val)?;
+                ScriptValue::Opt(Some(v.into()))
+            }
+        }
         o => todo!("Don't know how to parse {o:?}"),
     };
 
