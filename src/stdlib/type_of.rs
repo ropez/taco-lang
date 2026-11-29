@@ -51,7 +51,7 @@ impl ScriptValue {
                 format!("{}", def.name.as_ref())
             }
             ScriptValue::ScriptFunction(f) => {
-                format!("fun{}: {}", f.function.params, f.function.ret)
+                format!("{}", ScriptType::Function(f.function.clone()))
             }
             ScriptValue::UnionVariant { def, index } => {
                 let variant = def.variants.get(*index).expect("union variant exists");

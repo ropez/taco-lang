@@ -9,11 +9,7 @@ use crate::{
 };
 
 pub(crate) fn build(builder: &mut Builder) {
-    builder.add_global(
-        "None",
-        ScriptType::opt_of(ScriptType::Unknown),
-        ScriptValue::opt(None),
-    );
+    builder.add_global("None", ScriptType::None, ScriptValue::none());
     builder.add_function("Some", SomeFunction);
 
     builder.add_method(global::OPT, "is_none", IsNoneMethod);

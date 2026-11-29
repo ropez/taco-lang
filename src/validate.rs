@@ -361,7 +361,7 @@ impl Validator {
                         None => {
                             self.emit_err(
                                 TypeError::new(TypeErrorKind::InvalidReturnType {
-                                    expected: ScriptType::identity(),
+                                    expected: ScriptType::None,
                                     actual: typ.clone(),
                                 })
                                 .at(expr.loc),
@@ -956,7 +956,7 @@ impl Validator {
             .as_ref()
             .map(|expr| tv.eval_type_expr(expr, type_scope));
 
-        let ret = declared_type.unwrap_or(ScriptType::identity());
+        let ret = declared_type.unwrap_or(ScriptType::Never);
 
         Ok(FunctionType::new(params, ret))
     }
@@ -986,12 +986,11 @@ impl Validator {
         let found_type = found_ret_type
             .as_ref()
             .map(|r| ScriptType::clone(&r.typ))
-            .unwrap_or(ScriptType::identity());
+            .unwrap_or(ScriptType::None);
         if let Some(typ) = &declared_type
             && !typ.accepts(&found_type)
         {
-            let loc = fun.type_expr.as_ref().map(|t| t.loc);
-            if found_ret_type.is_some() {
+            if let Some(t) = found_ret_type {
                 // XXX Show this error only if implicit.
                 // If explicit, we already showed it. We could add something like "declared here".
                 self.emit_err(
@@ -999,17 +998,16 @@ impl Validator {
                         expected: typ.clone(),
                         actual: found_type.clone(),
                     })
-                    .at(loc),
+                    .at(t.typ.loc),
                 );
             } else {
                 let loc = fun.type_expr.as_ref().map(|t| t.loc);
                 self.emit_err(TypeError::new(TypeErrorKind::MissingReturnStatement).at(loc));
             }
         }
-        let ret = match (declared_type, found_type) {
-            (Some(r), _) => r,
-            (None, r) => r,
-        };
+
+        // XXX Generate an error if the function returns no value!
+        let ret = declared_type.unwrap_or(found_type);
 
         Ok(FunctionType::new(params, ret))
     }
@@ -1045,11 +1043,10 @@ impl Validator {
         let found_type = found_ret_type
             .as_ref()
             .map(|r| ScriptType::clone(&r.typ))
-            .unwrap_or(ScriptType::identity());
+            .unwrap_or(ScriptType::None);
 
-        if !declared_type.accepts(&found_type) {
-            let loc = fun.source.type_expr.as_ref().map(|t| t.loc);
-            if found_ret_type.is_some() {
+        if !declared_type.is_never() && !declared_type.accepts(&found_type) {
+            if let Some(t) = found_ret_type {
                 // XXX Show this error only if implicit.
                 // If explicit, we already showed it. We could add something like "declared here".
                 self.emit_err(
@@ -1057,7 +1054,7 @@ impl Validator {
                         expected: declared_type.clone(),
                         actual: found_type,
                     })
-                    .at(loc),
+                    .at(t.typ.loc),
                 );
             } else {
                 let loc = fun.source.type_expr.as_ref().map(|t| t.loc);
@@ -1445,7 +1442,7 @@ impl Validator {
                 let typ = self
                     .type_validator()
                     .unify_types(&types)
-                    .unwrap_or(Src::new(ScriptType::identity(), Loc::void()));
+                    .unwrap_or(Src::new(ScriptType::None, Loc::void()));
                 Some(ReturnType::explicit(typ))
             }
             (Some(typ), None) | (None, Some(typ)) if typ.is_explicit => Some(typ.into_opt()),

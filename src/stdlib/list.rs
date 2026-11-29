@@ -162,7 +162,7 @@ trait ListMethod {
     ) -> TypeResult<ScriptType> {
         let _ = inner;
         let _ = arguments;
-        Ok(ScriptType::identity())
+        Ok(ScriptType::None)
     }
 
     fn empty_list_arguments_type(&self) -> TypeResult<TupleType> {
@@ -375,7 +375,7 @@ impl ListMethod for ListUnzip {
         subject: Arc<List>,
         _arguments: &Tuple,
     ) -> ScriptResult<ScriptValue> {
-        // TODO These methods should create "stream" or "iterator" instead of just copying the whole list up-front
+        // XXX These methods should create "stream" or "iterator" instead of just copying the whole list up-front
 
         let tuples: Vec<_> = subject
             .items()

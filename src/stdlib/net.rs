@@ -141,10 +141,7 @@ impl NativeMethod for SendToMethod {
 
     fn return_type(&self, _: &ScriptType, _: &TupleType) -> TypeResult<ScriptType> {
         // XXX Need to define custom error types like "Net::Error"
-        Ok(ScriptType::fallible_of(
-            ScriptType::identity(),
-            ScriptType::Str,
-        ))
+        Ok(ScriptType::fallible_of(ScriptType::None, ScriptType::Str))
     }
 
     fn call(
@@ -481,10 +478,7 @@ impl NativeMethod for SendMethod {
 
     fn return_type(&self, _: &ScriptType, _: &TupleType) -> TypeResult<ScriptType> {
         // XXX Need to define custom error types like "Net::Error"
-        Ok(ScriptType::fallible_of(
-            ScriptType::identity(),
-            ScriptType::Str,
-        ))
+        Ok(ScriptType::fallible_of(ScriptType::None, ScriptType::Str))
     }
 
     fn call(

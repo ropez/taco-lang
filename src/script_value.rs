@@ -99,6 +99,10 @@ impl ScriptValue {
         Self::Opt(val.map(Box::new))
     }
 
+    pub fn none() -> Self {
+        Self::Opt(None)
+    }
+
     pub fn union_variant(def: &Arc<UnionType>, name: &Ident) -> ScriptResult<Self> {
         let (index, _) = def
             .find_variant(name)
@@ -191,7 +195,7 @@ impl ScriptValue {
         match self {
             Self::List(list) => Vec::from(list.items()),
             Self::Range(l, r) => (*l..=*r).map(ScriptValue::Int).collect(),
-            _ => panic!("Expected iterable, found {self}"),
+            _ => panic!("Expected iterable, found {self:?}"),
         }
     }
 

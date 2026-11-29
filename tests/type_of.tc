@@ -17,5 +17,5 @@ fun test_function_with_return() {
 fun test_function_without_return() {
     fun foo(a: int, b: bool) {}
 
-    assert typeof(foo) == "fun(a: int, b: bool): ()"
+    assert typeof(foo) == "fun(a: int, b: bool)"
 }

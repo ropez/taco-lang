@@ -508,7 +508,7 @@ impl Interpreter {
                         }
                     }
 
-                    panic!("No such attribute {key:?} for {subject}");
+                    panic!("No such attribute {key:?} for {subject:?}");
                 }
             }
             Expression::Function(fun) => {
@@ -648,40 +648,37 @@ impl Interpreter {
                     _ => return Err(ScriptError::panic("Invalid question operator").at(expr.loc)),
                 }
             }
-            Expression::Unwrap(inner) => {
-                let val = self.eval_expr(inner, scope)?;
-                match val {
-                    ScriptValue::Opt(opt) => match opt {
-                        Some(inner) => ScriptValue::clone(&inner),
-                        None => Err(ScriptError::panic("No value in assertion").at(expr.loc))?,
-                    },
-                    ScriptValue::Fallible(f) => match f {
-                        Fallible::Ok(inner) => ScriptValue::clone(&inner),
-                        Fallible::Err(err) => Err(ScriptError::panic(format!(
-                            "Unwrap operator (!) on error: {err}"
-                        ))
-                        .at(expr.loc))?,
-                    },
-                    ScriptValue::List(list) => {
-                        let fallible_items = list
-                            .items()
-                            .iter()
-                            .map(|i| Ok(Fallible::clone(i.as_fallible()?)))
-                            .collect::<ScriptResult<Vec<_>>>()?;
+            Expression::Unwrap(child) => match self.eval_expr(child, scope)? {
+                ScriptValue::Opt(opt) => match opt {
+                    Some(inner) => ScriptValue::clone(&inner),
+                    None => Err(ScriptError::panic("No value in assertion").at(expr.loc))?,
+                },
+                ScriptValue::Fallible(f) => match f {
+                    Fallible::Ok(inner) => ScriptValue::clone(&inner),
+                    Fallible::Err(err) => Err(ScriptError::panic(format!(
+                        "Unwrap operator (!) on error: {err}"
+                    ))
+                    .at(expr.loc))?,
+                },
+                ScriptValue::List(list) => {
+                    let fallible_items = list
+                        .items()
+                        .iter()
+                        .map(|i| Ok(Fallible::clone(i.as_fallible()?)))
+                        .collect::<ScriptResult<Vec<_>>>()?;
 
-                        let items = fallible_items
-                            .into_iter()
-                            .map(|i| match i {
-                                Fallible::Ok(v) => Ok(*v),
-                                Fallible::Err(e) => Err(ScriptError::panic(*e)),
-                            })
-                            .collect::<ScriptResult<Vec<_>>>()?;
+                    let items = fallible_items
+                        .into_iter()
+                        .map(|i| match i {
+                            Fallible::Ok(v) => Ok(*v),
+                            Fallible::Err(e) => Err(ScriptError::panic(*e)),
+                        })
+                        .collect::<ScriptResult<Vec<_>>>()?;
 
-                        ScriptValue::List(Arc::new(List::new(items)))
-                    }
-                    _ => Err(ScriptError::panic("Invalid unrwap operator"))?,
+                    ScriptValue::List(Arc::new(List::new(items)))
                 }
-            }
+                _ => Err(ScriptError::panic("Invalid unwrap operator"))?,
+            },
             Expression::Coalesce(lhs, rhs) => {
                 let val = self.eval_expr(lhs, scope)?;
                 match val {
@@ -951,7 +948,7 @@ impl Interpreter {
         let ret = self
             .execute_block(&fun.source.body, inner_scope)
             .map(|ret| match ret {
-                Completion::EndOfBlock(_) => ScriptValue::opt(None),
+                Completion::EndOfBlock(_) => ScriptValue::none(),
                 Completion::ExplicitReturn(v) => v,
                 Completion::ImpliedReturn(v) => v,
                 Completion::Break => panic!("Script function ended with break"),
@@ -1262,7 +1259,7 @@ fn try_wrap_err(ret: ScriptResult<ScriptValue>) -> ScriptResult<ScriptValue> {
     match ret {
         Ok(v) => Ok(v),
         Err(err) => match err.kind {
-            ScriptErrorKind::NoValue => Ok(ScriptValue::opt(None)),
+            ScriptErrorKind::NoValue => Ok(ScriptValue::none()),
             ScriptErrorKind::Error(val) => Ok(ScriptValue::err(val)),
             _ => Err(err),
         },

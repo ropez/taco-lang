@@ -239,7 +239,7 @@ impl Inspector {
                                 } else {
                                     def.find_value(name).map(|val| Reference {
                                         name: val.name.cloned(),
-                                        // FIXME Should use/include the underlaying type
+                                        // XXX Should use/include the underlaying type
                                         script_type: ScriptType::EnumInstance(Arc::clone(def)),
                                         ref_loc: name.loc,
                                         def_loc: val.name.loc,

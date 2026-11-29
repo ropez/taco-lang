@@ -1,7 +1,7 @@
 use std::{fmt, slice, sync::Arc};
 
 use crate::{
-    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
+    error::{TypeError, TypeErrorKind, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
     lexer::{Loc, Src},
@@ -19,7 +19,6 @@ pub enum ScriptType {
     Char,
     Range,
     Str,
-    EmptyList,
     Opt(Box<ScriptType>),
     Fallible(Box<ScriptType>, Box<ScriptType>),
     List(Box<ScriptType>),
@@ -28,6 +27,14 @@ pub enum ScriptType {
 
     UnionInstance(Arc<UnionType>),
     EnumInstance(Arc<EnumType>),
+
+    // Special type used where an optional value is known to be None,
+    // and can pass for any Opt type.
+    None,
+
+    // Special type used where a list is known to be empty, and can pass
+    // for any List type.
+    EmptyList,
 
     // This is the type of the 'factory' function for creating a union instance.
     // Maybe it's not necessary, as we can map the type to Function instead.
@@ -58,6 +65,9 @@ pub enum ScriptType {
     // error of type "E" can have a type of Fallible<Unknown, E>. The type must eventually be
     // resolved to a known type, otherwise it's an error.
     Unknown,
+
+    // Return type of a function that returns nothing (like void).
+    Never,
 
     Native(NativeTypeRef),
 }
@@ -113,6 +123,12 @@ impl ScriptType {
             // FIXME An enum of enums will probably fail the exact check above, and not get here.
             (lhs, ScriptType::EnumInstance(def)) => lhs.accepts(&def.base_type),
 
+            // None passes as any Opt
+            (ScriptType::Opt(_), ScriptType::None) => true,
+
+            // XXX Need this for unify to accept [int, None], but it resolves this to None, not Opt<int>!!
+            (ScriptType::None, _) => true,
+
             // If a function returns str?, it can also optionally call another function that
             // returns str?. This doesn't turn into "str??", it's always just a value nor no value.
             // You can't have a situation where an expression like "if x in opt" sets 'x' to
@@ -140,15 +156,15 @@ impl ScriptType {
     }
 
     pub fn flatten(&self) -> &Self {
-        if let ScriptType::Opt(opt) = self {
-            opt.flatten()
-        } else {
-            self
+        match self {
+            ScriptType::None => &Self::Unknown,
+            ScriptType::Opt(opt) => opt.flatten(),
+            _ => self,
         }
     }
 
     pub fn is_optional(&self) -> bool {
-        matches!(self, ScriptType::Opt(_))
+        matches!(self, Self::None | Self::Opt(_))
     }
 
     pub fn is_fallible(&self) -> bool {
@@ -156,7 +172,7 @@ impl ScriptType {
     }
 
     pub fn as_optional(&self) -> ScriptType {
-        if let ScriptType::Opt(_) = self {
+        if self.is_optional() {
             self.clone()
         } else {
             ScriptType::Opt(self.clone().into())
@@ -243,14 +259,12 @@ impl ScriptType {
         }
     }
 
-    pub(crate) fn is_identity(&self) -> bool {
-        if let Self::Tuple(t) = self
-            && t.items().is_empty()
-        {
-            true
-        } else {
-            false
-        }
+    pub(crate) fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub(crate) fn is_never(&self) -> bool {
+        matches!(self, Self::Never)
     }
 
     pub fn downcast_ext<T>(&self, expexted: impl Into<String>) -> TypeResult<&T>
@@ -298,16 +312,28 @@ impl fmt::Display for ScriptType {
             Self::EnumInstance(def) => write!(f, "{}", def.name.as_ref()),
             Self::EmptyList => write!(f, "[]"),
             Self::List(inner) => write!(f, "[{inner}]"),
+            Self::None => write!(f, "None"),
             Self::Opt(inner) => write!(f, "{inner}?"),
             Self::Fallible(v, e) => write!(f, "{v} ~ {e}"),
             Self::Tuple(arguments) => write!(f, "{arguments}"),
             Self::RecInstance(rec) => write!(f, "{}{}", rec.name.as_ref(), rec.params),
-            Self::Function(fun) => write!(f, "fun{}: {}", fun.params, fun.ret),
+            Self::Function(fun) => {
+                write!(f, "fun{}", fun.params)?;
+                if !fun.ret.is_never() {
+                    write!(f, ": {}", fun.ret)?;
+                }
+                Ok(())
+            }
             Self::ScriptFunction(fun) => {
-                write!(f, "fun{}: {}", fun.function.params, fun.function.ret)
+                write!(f, "fun{}", fun.function.params)?;
+                if !fun.function.ret.is_never() {
+                    write!(f, ": {}", fun.function.ret)?;
+                }
+                Ok(())
             }
             Self::Infer(n) => write!(f, "<{n}>"),
             Self::Unknown => write!(f, "{{unknown}}"),
+            Self::Never => write!(f, "{{never}}"),
             Self::Native(e) => write!(f, "{}", e.name()),
             _ => write!(f, "{:?}", self),
         }
@@ -477,7 +503,7 @@ pub struct TupleItemType {
 impl TupleItemType {
     pub fn new(name: Option<Src<Ident>>, value: ScriptType) -> Self {
         Self {
-            name: name.map(Into::into),
+            name,
             value,
             attrs: TypeAttrs::new(),
         }
@@ -511,7 +537,7 @@ impl TupleItemType {
     }
 
     pub fn is_optional(&self) -> bool {
-        matches!(self.value, ScriptType::Opt(_))
+        self.value.is_optional()
     }
 }
 

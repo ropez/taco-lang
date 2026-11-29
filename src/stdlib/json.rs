@@ -117,7 +117,7 @@ pub(crate) fn from_json_value(
         ScriptType::UnionInstance(e) => parse_union(e, val)?,
         ScriptType::Opt(inner) => {
             if val.is_null() {
-                ScriptValue::Opt(None)
+                ScriptValue::none()
             } else {
                 let v = from_json_value(inner, val)?;
                 ScriptValue::Opt(Some(v.into()))
@@ -292,7 +292,7 @@ fn parse_array_tuple(params: &TupleType, val: &JsonValue) -> Result<Tuple, Parse
 
     let mut values = Vec::new();
 
-    // FIXME Assert length, and zip
+    // XXX Assert length, and zip
 
     for (i, d) in params.items().iter().enumerate() {
         let val = arr

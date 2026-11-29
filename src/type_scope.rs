@@ -103,7 +103,7 @@ impl<'a> TypeValidator<'a> {
             .type_expr
             .as_ref()
             .map(|expr| self.eval_type_expr(expr, scope))
-            .unwrap_or_else(ScriptType::identity);
+            .unwrap_or(ScriptType::Never);
 
         FunctionType::new(params, ret)
     }

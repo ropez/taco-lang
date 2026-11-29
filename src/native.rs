@@ -60,7 +60,7 @@ pub trait NativeFunction {
 
     fn return_type(&self, arguments: &TupleType) -> TypeResult<ScriptType> {
         let _ = arguments;
-        Ok(ScriptType::identity())
+        Ok(ScriptType::Never)
     }
 }
 
@@ -80,7 +80,7 @@ pub trait NativeMethod {
     fn return_type(&self, subject: &ScriptType, arguments: &TupleType) -> TypeResult<ScriptType> {
         let _ = subject;
         let _ = arguments;
-        Ok(ScriptType::identity())
+        Ok(ScriptType::Never)
     }
 }
 
@@ -104,7 +104,7 @@ pub trait NativeTypeMethod {
     ) -> TypeResult<ScriptType> {
         let _ = typedef;
         let _ = arguments;
-        Ok(ScriptType::identity())
+        Ok(ScriptType::Never)
     }
 }
 

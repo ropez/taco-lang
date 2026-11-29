@@ -260,7 +260,7 @@ impl TypeError {
                 format!("Too many values found. Found {actual}")
             }
             TypeErrorKind::InvalidReturnType { expected, actual } => {
-                if expected.is_identity() {
+                if expected.is_never() {
                     format!("Unexpected return value: Expected no value, found '{actual}'")
                 } else {
                     format!("Incompatible return type: Expected '{expected}', found '{actual}'")

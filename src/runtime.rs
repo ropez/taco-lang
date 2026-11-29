@@ -66,7 +66,7 @@ impl Runtime {
             ScriptType::UnionInstance(_) => global::UNION.into(),
             ScriptType::Tuple(_) => global::TUPLE.into(),
             ScriptType::EmptyList | ScriptType::List(_) => global::LIST.into(),
-            ScriptType::Opt(_) => global::OPT.into(),
+            ScriptType::None | ScriptType::Opt(_) => global::OPT.into(),
             ScriptType::Fallible(_, _) => global::FALLIBLE.into(),
             ScriptType::Unknown => return None,
             ScriptType::Native(ext) => return ext.get_method(name),

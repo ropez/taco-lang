@@ -132,7 +132,7 @@ impl NativeFunction for ParseFunc {
 
     fn return_type(&self, _: &TupleType) -> TypeResult<ScriptType> {
         let value_type = ScriptType::Native(self.typ.clone());
-        let error_type = ScriptType::Str; // TODO Error type
+        let error_type = ScriptType::Str; // XXX Error type
         Ok(ScriptType::fallible_of(value_type, error_type))
     }
 
