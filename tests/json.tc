@@ -39,6 +39,23 @@ fun test_optional() {
     assert parsed == Foo(123, None)
 }
 
+fun test_extra_input() {
+    rec Foo(a: int, b: int)
+
+    input = """{ "a": 123, "b": 234, "c": null, "d": { "foo": "bar" } }""".as_json()
+
+    parsed = Foo::parse(input)!
+    assert parsed == Foo(123, 234)
+}
+
+fun test_serialize_list() {
+    rec Foo(taco: int)
+
+    points = [Foo(2), Foo(4)]
+
+    assert json(points) == """[{"taco":2},{"taco":4}]"""
+}
+
 fun test_serialization_with_attrs() {
     rec Foo(
         x: int @json(name: "taco")

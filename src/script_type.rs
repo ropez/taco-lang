@@ -1,7 +1,7 @@
 use std::{fmt, slice, sync::Arc};
 
 use crate::{
-    error::{TypeError, TypeErrorKind, TypeResult},
+    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
     lexer::{Loc, Src},
@@ -108,6 +108,10 @@ impl ScriptType {
                     false
                 }
             }
+
+            // Use enum as base type
+            // FIXME An enum of enums will probably fail the exact check above, and not get here.
+            (lhs, ScriptType::EnumInstance(def)) => lhs.accepts(&def.base_type),
 
             // If a function returns str?, it can also optionally call another function that
             // returns str?. This doesn't turn into "str??", it's always just a value nor no value.
@@ -419,14 +423,20 @@ impl UnionVariantType {
 #[derive(Debug)]
 pub struct EnumType {
     pub(crate) name: Src<Ident>,
+    pub(crate) base_type: ScriptType,
     pub(crate) values: Vec<EnumValue>,
     pub(crate) attrs: TypeAttrs,
 }
 
 impl EnumType {
-    pub fn new(name: Src<Ident>, values: impl Into<Vec<EnumValue>>) -> Arc<Self> {
+    pub fn new(
+        name: Src<Ident>,
+        base_type: ScriptType,
+        values: impl Into<Vec<EnumValue>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             name,
+            base_type,
             values: values.into(),
             attrs: TypeAttrs::new(),
         })
@@ -434,11 +444,13 @@ impl EnumType {
 
     pub fn new_with_attrs(
         name: Src<Ident>,
+        base_type: ScriptType,
         values: impl Into<Vec<EnumValue>>,
         attrs: impl Into<TypeAttrs>,
     ) -> Arc<Self> {
         Arc::new(Self {
             name,
+            base_type,
             values: values.into(),
             attrs: attrs.into(),
         })

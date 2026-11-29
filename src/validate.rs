@@ -7,7 +7,7 @@ use std::{
 use async_lock::{Mutex, RwLock};
 
 use crate::{
-    error::{TypeError, TypeErrorKind, TypeResult},
+    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
     lexer::{Loc, Src},
@@ -179,7 +179,7 @@ pub struct Validator {
     // It contains raw pointers to parsed functions.
     visited_blocks: Mutex<HashSet<*const Function>>,
 
-    errors: Vec<TypeError>,
+    emitter: Emitter,
 }
 
 impl Validator {
@@ -187,7 +187,7 @@ impl Validator {
         Self {
             runtime,
             visited_blocks: Default::default(),
-            errors: Default::default(),
+            emitter: Default::default(),
         }
     }
 
@@ -197,7 +197,7 @@ impl Validator {
 
     pub fn validate(&mut self, ast: &[Statement]) -> Vec<TypeError> {
         self.validate_block(ast, self.global_scope());
-        self.errors.clone()
+        self.emitter.take_errors()
     }
 
     fn validate_block(&mut self, ast: &[Statement], mut scope: Scope) -> Option<ReturnType> {
@@ -275,25 +275,16 @@ impl Validator {
                 }
             }
             Statement::Rec(rec) => {
-                let mut tv = TypeValidator::new();
-                scope
-                    .types
-                    .insert(rec.name.as_ref(), tv.eval_rec(rec, &scope.types));
-                self.collect_errors(tv);
+                let def = self.type_validator().eval_rec(rec, &scope.types);
+                scope.types.insert(rec.name.as_ref(), def);
             }
-            Statement::Union(def) => {
-                let mut tv = TypeValidator::new();
-                scope
-                    .types
-                    .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
-                self.collect_errors(tv);
+            Statement::Union(expr) => {
+                let def = self.type_validator().eval_union(expr, &scope.types);
+                scope.types.insert(expr.name.as_ref(), def);
             }
-            Statement::Enum(def) => {
-                let mut tv = TypeValidator::new();
-                scope
-                    .types
-                    .insert(def.name.as_ref(), tv.eval_enum(def, &scope.types));
-                self.collect_errors(tv);
+            Statement::Enum(expr) => {
+                let def = self.type_validator().eval_enum(expr, &scope.types);
+                scope.types.insert(expr.name.as_ref(), def);
             }
             Statement::Iteration {
                 assignee,
@@ -468,7 +459,7 @@ impl Validator {
                     .map(|i| self.eval_expr(i, scope))
                     .collect::<TypeResult<Vec<_>>>()?;
 
-                if let Some(inner_type) = self.most_specific_type(&types) {
+                if let Some(inner_type) = self.type_validator().unify_types(&types) {
                     Ok(ScriptType::list_of(inner_type.cloned()))
                 } else {
                     Ok(ScriptType::EmptyList)
@@ -825,7 +816,7 @@ impl Validator {
                     .map(|a| self.eval_match_arm(a, &expr_type, scope))
                     .collect::<TypeResult<Vec<_>>>()?;
 
-                let arms_type = self.most_specific_type(&types);
+                let arms_type = self.type_validator().unify_types(&types);
 
                 match arms_type.map(|t| t.into_inner()) {
                     Some(t) => Ok(if *is_opt {
@@ -957,14 +948,12 @@ impl Validator {
         fun: &Arc<Function>,
         type_scope: &TypeScope,
     ) -> TypeResult<Arc<FunctionType>> {
-        let mut tv = TypeValidator::new();
+        let mut tv = self.type_validator();
         let params = tv.eval_params(&fun.params, type_scope);
         let declared_type = fun
             .type_expr
             .as_ref()
             .map(|expr| tv.eval_type_expr(expr, type_scope));
-
-        self.collect_errors(tv);
 
         let ret = declared_type.unwrap_or(ScriptType::identity());
 
@@ -976,14 +965,12 @@ impl Validator {
         fun: &Arc<Function>,
         scope: &Scope,
     ) -> TypeResult<Arc<FunctionType>> {
-        let mut tv = TypeValidator::new();
+        let mut tv = self.type_validator();
         let params = tv.eval_params(&fun.params, &scope.types);
         let declared_type = fun
             .type_expr
             .as_ref()
             .map(|expr| tv.eval_type_expr(expr, &scope.types));
-
-        self.collect_errors(tv);
 
         let mut inner = scope.clone();
         for par in params.items() {
@@ -1327,34 +1314,6 @@ impl Validator {
         Ok(())
     }
 
-    // Check that all the given types are "compatible", meaning that it's possible
-    // to construct a [list] containing elements of these types. Return the element type
-    // that such a list would have.
-    // Locations are included for error formatting. The returned tuple contains
-    // the location of the first found element with the returned type.
-    fn most_specific_type(&mut self, types: &[Src<ScriptType>]) -> Option<Src<ScriptType>> {
-        let mut iter = types.iter();
-        if let Some(first) = iter.next() {
-            let mut typ = first;
-            for t in iter {
-                if t.accepts(typ) {
-                    typ = t;
-                } else if !typ.accepts(t) {
-                    self.emit_err(
-                        TypeError::new(TypeErrorKind::InvalidArgumentType {
-                            expected: typ.cloned(),
-                            actual: t.cloned(),
-                        })
-                        .at(t.loc),
-                    );
-                }
-            }
-            Some(typ.clone())
-        } else {
-            None
-        }
-    }
-
     // This must recursively traverse patterns like `(a, (b, (c, d))) = foo`
     // For tuple-to-tuple checking, like function calls, this recursion happens in
     // ScriptType::accepts
@@ -1481,7 +1440,8 @@ impl Validator {
             (Some(l), Some(r)) if l.is_explicit && r.is_explicit => {
                 let types = vec![l.typ.clone(), r.typ.clone()];
                 let typ = self
-                    .most_specific_type(&types)
+                    .type_validator()
+                    .unify_types(&types)
                     .unwrap_or(Src::new(ScriptType::identity(), Loc::void()));
                 Some(ReturnType::explicit(typ))
             }
@@ -1556,11 +1516,11 @@ impl Validator {
     }
 
     fn emit_err(&mut self, err: TypeError) {
-        self.errors.push(err);
+        self.emitter.emit(err);
     }
 
-    fn collect_errors(&mut self, tv: TypeValidator) {
-        self.errors.extend(tv.errors);
+    fn type_validator<'a>(&'a mut self) -> TypeValidator<'a> {
+        TypeValidator::new_with_emitter(&mut self.emitter)
     }
 }
 

@@ -19,7 +19,7 @@ use crate::{
     script_type::{ScriptType, TupleItemType, TupleType},
     script_value::{Fallible, ScriptFunction, ScriptValue, Tuple, TupleItem},
     stdlib::list::List,
-    type_scope::{TypeDefinition, TypeScope, TypeValidator, eval_function},
+    type_scope::{TypeDefinition, TypeScope, TypeValidator},
 };
 
 #[cfg(feature = "pipe")]
@@ -160,7 +160,9 @@ impl Interpreter {
                         .types
                         .resolve_self_type(prefix)
                         .map_err(ScriptError::panic)?;
-                    let function = eval_function(fun, &type_scope).map_err(ScriptError::panic)?;
+
+                    let mut tv = TypeValidator::default();
+                    let function = tv.eval_function(fun, &type_scope);
 
                     let script_function =
                         ScriptFunction::new(function, Arc::clone(fun), Arc::new(scope.capture()));
@@ -173,19 +175,19 @@ impl Interpreter {
                         .insert(ident, script_function);
                 }
                 Statement::Rec(rec) => {
-                    let mut tv = TypeValidator::new();
+                    let mut tv = TypeValidator::default();
                     scope
                         .types
                         .insert(rec.name.as_ref(), tv.eval_rec(rec, &scope.types));
                 }
                 Statement::Union(def) => {
-                    let mut tv = TypeValidator::new();
+                    let mut tv = TypeValidator::default();
                     scope
                         .types
                         .insert(def.name.as_ref(), tv.eval_union(def, &scope.types));
                 }
                 Statement::Enum(def) => {
-                    let mut tv = TypeValidator::new();
+                    let mut tv = TypeValidator::default();
                     scope
                         .types
                         .insert(def.name.as_ref(), tv.eval_enum(def, &scope.types));
@@ -510,7 +512,8 @@ impl Interpreter {
                 }
             }
             Expression::Function(fun) => {
-                let function = eval_function(fun, &scope.types).map_err(ScriptError::panic)?;
+                let mut tv = TypeValidator::default();
+                let function = tv.eval_function(fun, &scope.types);
 
                 ScriptValue::ScriptFunction(ScriptFunction::new(
                     function,

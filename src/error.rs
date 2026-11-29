@@ -1,7 +1,7 @@
 use std::{
     error,
     fmt::{self, Write},
-    result,
+    mem, result,
 };
 
 use crate::{
@@ -142,6 +142,7 @@ pub enum TypeErrorKind {
     PatternNotExhausted(ScriptType),
     InvalidPattern(ScriptType, ScriptType),
     MatchHasNoArms,
+    EnumHasNoValues,
 }
 
 impl fmt::Display for TypeError {
@@ -305,6 +306,7 @@ impl TypeError {
                 format!("Type not fully exhausted by patterns. Found {actual}")
             }
             TypeErrorKind::MatchHasNoArms => "Match expression has no arms".into(),
+            TypeErrorKind::EnumHasNoValues => "Enum has no values".into(),
         }
     }
 }
@@ -490,5 +492,20 @@ fn found_pattern_type(pattern: &MatchPattern) -> ScriptType {
                 .collect(),
         )),
         MatchPattern::Variant(_, _, _) => ScriptType::Unknown,
+    }
+}
+
+#[derive(Default)]
+pub struct Emitter {
+    errors: Vec<TypeError>,
+}
+
+impl Emitter {
+    pub fn emit(&mut self, err: TypeError) {
+        self.errors.push(err);
+    }
+
+    pub fn take_errors(&mut self) -> Vec<TypeError> {
+        mem::take(&mut self.errors)
     }
 }
