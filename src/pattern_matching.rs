@@ -5,113 +5,221 @@ use std::{
 };
 
 use crate::{
-    error::{TypeError, TypeErrorKind, TypeResult},
+    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
     ident::Ident,
     lexer::{Loc, Src},
     parser::{Literal, MatchPattern, MatchPatternItem},
-    script_type::{ScriptType, TupleItemType, TupleType, UnionType},
+    script_type::{ScriptType, TupleType, UnionType},
 };
 
-// FIXME: Must use a similar mechanism like TypeValidator here, to collect errors.
-// Perhaps generalize, "Error Collector"
-
-// Validate patterns for a given expression type.
-//
-// Raise an error of patterns are invalid or duplicated. Return true if all possible patterns are
-// exhausted, or false if patterns are valid, but incomplete for all possible values of the type.
-pub(crate) fn validate_patterns(
-    expr_type: &ScriptType,
-    patterns: &[&Src<MatchPattern>],
-) -> TypeResult<bool> {
-    // Start with the entire space for the type
-    let mut remaining = vec![TypeSpace::from_type(expr_type)];
-
-    // Go through each pattern, subtracting from the uncovered type space
-    for pattern in patterns {
-        let pattern_space = TypeSpace::from_pattern(pattern, expr_type)?;
-
-        let mut next_remaining = Vec::new();
-
-        for space in &remaining {
-            next_remaining.extend(subtract_space(space, &pattern_space));
-        }
-
-        next_remaining = normalize_spaces(next_remaining);
-
-        let is_unknown = remaining.iter().any(|p| p.is_unknown());
-
-        // XXX spaces might be equivalent but not equal by direct comparison
-        if next_remaining == remaining && !is_unknown {
-            let err = TypeError::new(TypeErrorKind::PatternAlreadyExhausted).at(pattern.loc);
-            return Err(match pattern.as_ref() {
-                MatchPattern::Assignee(n) => {
-                    err.with_hint(format!("'{n}' is treated as a variable name here"))
-                }
-                _ => err,
-            });
-        }
-
-        remaining = next_remaining;
-    }
-
-    Ok(remaining.is_empty() || remaining.iter().any(|p| p.is_unknown()))
+#[derive(Default)]
+pub(crate) struct PatternValidator<'a> {
+    emitter: Option<&'a mut Emitter>,
 }
 
-// Given a tuple type and a tuple-like sequence of match patterns, resolve the patterns
-// so that they are the same length an order as the tuple items.
-pub(crate) fn resolve_tuple_patterns(
-    tuple_type: &TupleType,
-    patterns: &[MatchPatternItem],
-) -> TypeResult<Vec<Src<MatchPattern>>> {
-    let mut resolved = Vec::new();
-    let mut positional = patterns.iter().filter(|arg| arg.name.is_none());
-
-    for item in tuple_type.items() {
-        let opt_item = if let Some(name) = &item.name {
-            patterns
-                .iter()
-                .find(|a| a.name.as_ref().map(|n| n.as_ref()) == Some(name))
-                .or_else(|| positional.next())
-        } else {
-            positional.next()
-        };
-
-        if let Some(arg) = opt_item {
-            resolved.push(arg.pattern.clone());
-        } else {
-            // Insert placeholder pattern for alignment.
-            // Maybe this is an error in some cases!
-            resolved.push(Src::new(MatchPattern::Discard, Loc::void()));
+impl<'a> PatternValidator<'a> {
+    pub(crate) fn new_with_emitter(emitter: &'a mut Emitter) -> Self {
+        Self {
+            emitter: Some(emitter),
         }
     }
 
-    // Check for extra named patterns
-    for arg in patterns {
-        if let Some(arg_name) = arg.name.as_ref()
-            && !tuple_type
-                .items()
-                .iter()
-                .filter_map(|f| f.name.as_ref())
-                .any(|n| n.as_ref() == arg_name.as_ref())
-        {
-            return Err(TypeError::invalid_pattern(
-                ScriptType::Tuple(tuple_type.clone()),
-                &arg.pattern,
-            )
-            .at(arg_name.loc));
+    // Validate patterns for a given expression type.
+    //
+    // Raise an error of patterns are invalid or duplicated. Return true if all possible patterns are
+    // exhausted, or false if patterns are valid, but incomplete for all possible values of the type.
+    pub(crate) fn validate_patterns(
+        &mut self,
+        expr_type: &ScriptType,
+        patterns: &[&Src<MatchPattern>],
+    ) -> bool {
+        // Start with the entire space for the type
+        let mut remaining = vec![TypeSpace::from_type(expr_type)];
+
+        // Go through each pattern, subtracting from the uncovered type space
+        for pattern in patterns {
+            let pattern_space = self.eval_pattern(pattern, expr_type);
+
+            let mut next_remaining = Vec::new();
+
+            for space in &remaining {
+                next_remaining.extend(subtract_space(space, &pattern_space));
+            }
+
+            next_remaining = normalize_spaces(next_remaining);
+
+            let is_unknown = remaining.iter().any(|p| p.is_unknown());
+
+            // XXX spaces might be equivalent but not equal by direct comparison
+            if next_remaining == remaining && !is_unknown {
+                let err = TypeError::new(TypeErrorKind::PatternAlreadyExhausted).at(pattern.loc);
+                self.emit_err(match pattern.as_ref() {
+                    MatchPattern::Assignee(n) => {
+                        err.with_hint(format!("'{n}' is treated as a variable name here"))
+                    }
+                    _ => err,
+                });
+            }
+
+            remaining = next_remaining;
+        }
+
+        remaining.is_empty() || remaining.iter().any(|p| p.is_unknown())
+    }
+
+    // Given a tuple type and a tuple-like sequence of match patterns, resolve the patterns
+    // so that they are the same length an order as the tuple items.
+    pub(crate) fn resolve_tuple_patterns(
+        &mut self,
+        tuple_type: &TupleType,
+        patterns: &[MatchPatternItem],
+    ) -> Vec<Src<MatchPattern>> {
+        let mut resolved = Vec::new();
+        let mut positional = patterns.iter().filter(|arg| arg.name.is_none());
+
+        for item in tuple_type.items() {
+            let opt_item = if let Some(name) = &item.name {
+                patterns
+                    .iter()
+                    .find(|a| a.name.as_ref().map(|n| n.as_ref()) == Some(name))
+                    .or_else(|| positional.next())
+            } else {
+                positional.next()
+            };
+
+            if let Some(arg) = opt_item {
+                resolved.push(arg.pattern.clone());
+            } else {
+                // Insert placeholder pattern for alignment.
+                // Maybe this is an error in some cases!
+                resolved.push(Src::new(MatchPattern::Discard, Loc::void()));
+            }
+        }
+
+        // Check for extra named patterns
+        for arg in patterns {
+            if let Some(arg_name) = arg.name.as_ref()
+                && !tuple_type
+                    .items()
+                    .iter()
+                    .filter_map(|f| f.name.as_ref())
+                    .any(|n| n.as_ref() == arg_name.as_ref())
+            {
+                self.emit_err(
+                    TypeError::invalid_pattern(ScriptType::Tuple(tuple_type.clone()), &arg.pattern)
+                        .at(arg_name.loc),
+                );
+            }
+        }
+
+        // Check for extra positional patterns
+        if let Some(arg) = positional.next() {
+            self.emit_err(
+                TypeError::invalid_pattern(ScriptType::Tuple(tuple_type.clone()), &arg.pattern)
+                    .at(arg.name.as_ref().map(|n| n.loc).unwrap_or(arg.pattern.loc)),
+            );
+        }
+
+        resolved
+    }
+
+    fn eval_pattern(&mut self, pattern: &Src<MatchPattern>, script_type: &ScriptType) -> TypeSpace {
+        // XXX Any pattern must allow Opt
+
+        match (pattern.as_ref(), script_type) {
+            (MatchPattern::Discard, _) => TypeSpace::Anything,
+
+            (_, ScriptType::Unknown) => TypeSpace::Unknown,
+
+            (_, ScriptType::Opt(t)) => self.eval_pattern(pattern, t),
+
+            (MatchPattern::Assignee(_), _) => TypeSpace::from_type(script_type),
+
+            (MatchPattern::Literal(lit), _) => match (lit, script_type) {
+                (Literal::True, ScriptType::Bool) => TypeSpace::Bool(BoolSpace::OnlyTrue),
+                (Literal::False, ScriptType::Bool) => TypeSpace::Bool(BoolSpace::OnlyFalse),
+                (Literal::Int(n), ScriptType::Int) => TypeSpace::Int(CommonSpace::Only(*n)),
+                (Literal::Char(ch), ScriptType::Char) => TypeSpace::Char(CommonSpace::Only(*ch)),
+                (Literal::Str(s), ScriptType::Str) => {
+                    TypeSpace::String(CommonSpace::Only(s.clone()))
+                }
+                _ => {
+                    self.emit_err(
+                        TypeError::invalid_pattern(script_type.clone(), pattern).at(pattern.loc),
+                    );
+                    TypeSpace::Unknown
+                }
+            },
+
+            (MatchPattern::FallibleOk(val_pat), ScriptType::Fallible(val_type, _)) => {
+                TypeSpace::Fallible(FallibleSpace(
+                    self.eval_pattern(val_pat, val_type).into(),
+                    TypeSpace::Empty.into(),
+                ))
+            }
+
+            (MatchPattern::FallibleErr(err_pat), ScriptType::Fallible(_, err_type)) => {
+                TypeSpace::Fallible(FallibleSpace(
+                    TypeSpace::Empty.into(),
+                    self.eval_pattern(err_pat, err_type).into(),
+                ))
+            }
+
+            (MatchPattern::Variant(_, name, patterns), ScriptType::UnionInstance(def)) => {
+                let mut variants = HashMap::new();
+                if let Some(var) = def
+                    .variants
+                    .iter()
+                    .find(|v| v.name.as_ref() == name.as_ref())
+                {
+                    let fields = if let (Some(params), Some(patterns)) = (&var.params, patterns) {
+                        self.tuple_pattern_space(params, patterns)
+                    } else {
+                        vec![]
+                    };
+                    variants.insert(name.cloned(), fields);
+                } else {
+                    self.emit_err(
+                        TypeError::invalid_pattern(script_type.clone(), pattern).at(pattern.loc),
+                    );
+                }
+                TypeSpace::Union(variants)
+            }
+
+            (MatchPattern::Tuple(patterns), ScriptType::Tuple(tuple_type)) => {
+                let fields = self.tuple_pattern_space(tuple_type, patterns);
+
+                TypeSpace::Tuple(fields)
+            }
+
+            _ => {
+                self.emit_err(
+                    TypeError::invalid_pattern(script_type.clone(), pattern).at(pattern.loc),
+                );
+                TypeSpace::Unknown
+            }
         }
     }
 
-    // Check for extra positional patterns
-    if let Some(arg) = positional.next() {
-        return Err(TypeError::invalid_pattern(
-            ScriptType::Tuple(tuple_type.clone()),
-            &arg.pattern,
-        )
-        .at(arg.name.as_ref().map(|n| n.loc).unwrap_or(arg.pattern.loc)));
+    fn tuple_pattern_space(
+        &mut self,
+        tuple_type: &TupleType,
+        pattern_fields: &[MatchPatternItem],
+    ) -> Vec<TypeSpace> {
+        let mut fields = Vec::with_capacity(pattern_fields.len());
+        let resolved = self.resolve_tuple_patterns(tuple_type, pattern_fields);
+        for (pattern, item) in resolved.iter().zip(tuple_type.items().iter()) {
+            fields.push(self.eval_pattern(pattern, &item.value));
+        }
+
+        fields
     }
 
-    Ok(resolved)
+    fn emit_err(&mut self, err: TypeError) {
+        if let Some(emitter) = self.emitter.as_deref_mut() {
+            emitter.emit(err);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -208,72 +316,6 @@ impl TypeSpace {
             _ => unimplemented!("from_type: {script_type:?}"),
         }
     }
-
-    fn from_pattern(pattern: &Src<MatchPattern>, script_type: &ScriptType) -> TypeResult<Self> {
-        // XXX Any pattern must allow Opt
-
-        match (pattern.as_ref(), script_type) {
-            (MatchPattern::Discard, _) => Ok(TypeSpace::Anything),
-
-            (_, ScriptType::Unknown) => Ok(Self::Unknown),
-
-            (_, ScriptType::Opt(t)) => Self::from_pattern(pattern, t),
-
-            (MatchPattern::Assignee(_), _) => Ok(TypeSpace::from_type(script_type)),
-
-            (MatchPattern::Literal(lit), _) => match (lit, script_type) {
-                (Literal::True, ScriptType::Bool) => Ok(Self::Bool(BoolSpace::OnlyTrue)),
-                (Literal::False, ScriptType::Bool) => Ok(Self::Bool(BoolSpace::OnlyFalse)),
-                (Literal::Int(n), ScriptType::Int) => Ok(Self::Int(CommonSpace::Only(*n))),
-                (Literal::Char(ch), ScriptType::Char) => Ok(Self::Char(CommonSpace::Only(*ch))),
-                (Literal::Str(s), ScriptType::Str) => {
-                    Ok(Self::String(CommonSpace::Only(s.clone())))
-                }
-                _ => Err(TypeError::invalid_pattern(script_type.clone(), pattern)),
-            },
-
-            (MatchPattern::FallibleOk(val_pat), ScriptType::Fallible(val_type, _)) => {
-                Ok(Self::Fallible(FallibleSpace(
-                    Self::from_pattern(val_pat, val_type)?.into(),
-                    Self::Empty.into(),
-                )))
-            }
-
-            (MatchPattern::FallibleErr(err_pat), ScriptType::Fallible(_, err_type)) => {
-                Ok(Self::Fallible(FallibleSpace(
-                    Self::Empty.into(),
-                    Self::from_pattern(err_pat, err_type)?.into(),
-                )))
-            }
-
-            (MatchPattern::Variant(_, name, patterns), ScriptType::UnionInstance(def)) => {
-                let var = def
-                    .variants
-                    .iter()
-                    .find(|v| v.name.as_ref() == name.as_ref())
-                    .ok_or_else(|| TypeError::invalid_pattern(script_type.clone(), pattern))?;
-
-                let fields = if let (Some(params), Some(patterns)) = (&var.params, patterns) {
-                    tuple_pattern_space(params, patterns)?
-                } else {
-                    vec![]
-                };
-                let mut variants = HashMap::new();
-                variants.insert(name.cloned(), fields);
-
-                Ok(Self::Union(variants))
-            }
-
-            (MatchPattern::Tuple(patterns), ScriptType::Tuple(tuple_type)) => {
-                let fields = tuple_pattern_space(tuple_type, patterns)?;
-
-                Ok(Self::Tuple(fields))
-            }
-
-            _ => Err(TypeError::invalid_pattern(script_type.clone(), pattern)),
-        }
-        .map_err(|err| err.at(pattern.loc))
-    }
 }
 
 fn tuple_space_is_empty(fields: &[TypeSpace]) -> bool {
@@ -300,19 +342,6 @@ fn full_tuple_space(tuple_type: &TupleType) -> Vec<TypeSpace> {
         .iter()
         .map(|i| TypeSpace::from_type(&i.value))
         .collect()
-}
-
-fn tuple_pattern_space(
-    tuple_type: &TupleType,
-    pattern_fields: &[MatchPatternItem],
-) -> TypeResult<Vec<TypeSpace>> {
-    let mut fields = Vec::with_capacity(pattern_fields.len());
-    let resolved = resolve_tuple_patterns(tuple_type, pattern_fields)?;
-    for (pattern, item) in resolved.iter().zip(tuple_type.items().iter()) {
-        fields.push(TypeSpace::from_pattern(pattern, &item.value)?);
-    }
-
-    Ok(fields)
 }
 
 fn intersect_space(lhs: &TypeSpace, rhs: &TypeSpace) -> TypeSpace {

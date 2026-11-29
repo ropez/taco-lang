@@ -15,7 +15,7 @@ use crate::{
         ArgumentExpression, Assignee, CallExpression, Expression, Function, Literal, MatchArm,
         MatchPattern, MatchPatternItem, Statement,
     },
-    pattern_matching::{resolve_tuple_patterns, validate_patterns},
+    pattern_matching::PatternValidator,
     runtime::Runtime,
     script_type::{FunctionType, ScriptFunction, ScriptType, TupleItemType, TupleType},
     stdlib,
@@ -799,8 +799,9 @@ impl Validator {
                 let expr_type = self.eval_expr(match_expr, scope)?;
 
                 let patterns: Vec<_> = arms.iter().map(|a| a.pattern.as_ref()).collect();
-                let is_exhausted = validate_patterns(&expr_type, &patterns)
-                    .map_err(|err| err.at(match_expr.loc))?;
+                let is_exhausted = self
+                    .pattern_validator()
+                    .validate_patterns(&expr_type, &patterns);
 
                 if !is_exhausted && !is_opt {
                     self.emit_err(
@@ -1386,7 +1387,9 @@ impl Validator {
         patterns: &[MatchPatternItem],
         scope: &mut Scope,
     ) -> TypeResult<()> {
-        let resolved = resolve_tuple_patterns(tuple_type, patterns)?;
+        let resolved = self
+            .pattern_validator()
+            .resolve_tuple_patterns(tuple_type, patterns);
 
         for (pattern, item) in resolved.iter().zip(tuple_type.items()) {
             self.eval_match_pattern(pattern, &item.value, scope)?;
@@ -1521,6 +1524,10 @@ impl Validator {
 
     fn type_validator<'a>(&'a mut self) -> TypeValidator<'a> {
         TypeValidator::new_with_emitter(&mut self.emitter)
+    }
+
+    pub(crate) fn pattern_validator<'a>(&'a mut self) -> PatternValidator<'a> {
+        PatternValidator::new_with_emitter(&mut self.emitter)
     }
 }
 

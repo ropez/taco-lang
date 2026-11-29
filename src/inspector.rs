@@ -7,7 +7,7 @@ use crate::{
         Assignee, CallExpression, Expression, MatchPattern, MatchPatternItem, Statement,
         TypeExpression,
     },
-    pattern_matching::resolve_tuple_patterns,
+    pattern_matching::PatternValidator,
     runtime::Runtime,
     script_type::{ScriptType, TupleType},
     type_scope::TypeDefinition,
@@ -496,7 +496,10 @@ impl Inspector {
         tuple_type: &TupleType,
         patterns: &[MatchPatternItem],
     ) -> Option<Reference> {
-        let resolved = resolve_tuple_patterns(tuple_type, patterns).ok()?;
+        let resolved = self
+            .validator
+            .pattern_validator()
+            .resolve_tuple_patterns(tuple_type, patterns);
 
         for (pattern, item) in resolved.iter().zip(tuple_type.items()) {
             if self.is_inside(pattern.loc) {

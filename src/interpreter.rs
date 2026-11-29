@@ -14,7 +14,7 @@ use crate::{
         Assignee, CallExpression, Expression, Literal, MatchArm, MatchPattern, MatchPatternItem,
         Statement,
     },
-    pattern_matching::resolve_tuple_patterns,
+    pattern_matching::PatternValidator,
     runtime::Runtime,
     script_type::{ScriptType, TupleItemType, TupleType},
     script_value::{Fallible, ScriptFunction, ScriptValue, Tuple, TupleItem},
@@ -1222,7 +1222,8 @@ fn eval_tuple_match_pattern(
 
     let mut locals = HashMap::new();
 
-    let resolved = resolve_tuple_patterns(&tuple_type, patterns).map_err(ScriptError::panic)?;
+    let mut pv = PatternValidator::default();
+    let resolved = pv.resolve_tuple_patterns(&tuple_type, patterns);
 
     for (pattern, item) in resolved.iter().zip(val.items()) {
         if let Some(vars) = eval_match_pattern(pattern, &item.value, types)? {
