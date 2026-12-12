@@ -107,7 +107,9 @@ impl ScriptType {
             (ScriptType::Tuple(l), ScriptType::RecInstance(rec)) => l.accepts(&rec.params),
             (ScriptType::UnionInstance(l), ScriptType::UnionInstance(r)) => Arc::ptr_eq(l, r),
             (ScriptType::UnionInstance(_), ScriptType::UnionVariant { .. }) => false,
-            (ScriptType::EnumInstance(l), ScriptType::EnumInstance(r)) => Arc::ptr_eq(l, r),
+            (ScriptType::EnumInstance(l), ScriptType::EnumInstance(r)) => {
+                Arc::ptr_eq(l, r) || self.accepts(&r.base_type)
+            }
             (ScriptType::RecInstance(l), ScriptType::RecInstance(r)) => Arc::ptr_eq(l, r),
             (ScriptType::Function(l), rhs) => {
                 if let Ok(rp) = rhs.as_callable_params(&l.params)
@@ -120,7 +122,6 @@ impl ScriptType {
             }
 
             // Use enum as base type
-            // FIXME An enum of enums will probably fail the exact check above, and not get here.
             (lhs, ScriptType::EnumInstance(def)) => lhs.accepts(&def.base_type),
 
             // None passes as any Opt
@@ -131,7 +132,7 @@ impl ScriptType {
 
             // If a function returns str?, it can also optionally call another function that
             // returns str?. This doesn't turn into "str??", it's always just a value nor no value.
-            // You can't have a situation where an expression like "if x in opt" sets 'x' to
+            // You can't have a situation where a statement like "if x in opt" sets 'x' to
             // another opt!
             (ScriptType::Opt(l), r) => l.accepts(r.flatten()),
             (ScriptType::Fallible(vl, el), ScriptType::Fallible(vr, er)) => {
@@ -257,10 +258,6 @@ impl ScriptType {
             }
             _ => Err(TypeError::invalid_callable(self.clone())),
         }
-    }
-
-    pub(crate) fn is_none(&self) -> bool {
-        matches!(self, Self::None)
     }
 
     pub(crate) fn is_never(&self) -> bool {

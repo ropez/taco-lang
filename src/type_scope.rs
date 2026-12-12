@@ -112,7 +112,7 @@ impl<'a> TypeValidator<'a> {
         let rec_type = RecType::new_with_attrs(
             rec.name.clone(),
             self.eval_params(&rec.params, scope),
-            self.eval_type_attrs(&rec.attrs),
+            self.eval_type_attrs(&rec.attrs, scope),
         );
 
         TypeDefinition::RecDefinition(rec_type)
@@ -133,32 +133,33 @@ impl<'a> TypeValidator<'a> {
                     UnionVariantType::new_with_attrs(
                         v.name.clone(),
                         params,
-                        self.eval_type_attrs(&v.attrs),
+                        self.eval_type_attrs(&v.attrs, scope),
                     )
                 })
                 .collect::<Vec<UnionVariantType>>(),
-            self.eval_type_attrs(&def.attrs),
+            self.eval_type_attrs(&def.attrs, scope),
         );
 
         TypeDefinition::UnionDefinition(union_type)
     }
 
     pub(crate) fn eval_enum(&mut self, def: &EnumExpression, scope: &TypeScope) -> TypeDefinition {
-        let values: Vec<_> = def
+        let (values, types): (Vec<_>, Vec<_>) = def
             .values
             .iter()
             .map(|v| {
-                Src::new(
+                let (val, typ) = self.try_static_eval(&v.expr, scope);
+                (
                     EnumValue {
                         name: v.name.clone(),
-                        value: self.try_static_eval(&v.expr),
+                        value: val,
                     },
-                    v.expr.loc,
+                    typ,
                 )
             })
-            .collect();
+            .unzip();
 
-        let base_type = match self.try_eval_enum_type(&values) {
+        let base_type = match self.unify_types(&types).map(|t| t.cloned()) {
             Some(t) => t,
             None => {
                 self.emit_err(TypeError::enum_has_no_values().at(def.name.loc));
@@ -169,11 +170,8 @@ impl<'a> TypeValidator<'a> {
         let enum_type = EnumType::new_with_attrs(
             def.name.clone(),
             base_type,
-            values
-                .into_iter()
-                .map(|v| v.into_inner())
-                .collect::<Vec<_>>(),
-            self.eval_type_attrs(&def.attrs),
+            values,
+            self.eval_type_attrs(&def.attrs, scope),
         );
         TypeDefinition::EnumDefinition(enum_type)
     }
@@ -211,7 +209,7 @@ impl<'a> TypeValidator<'a> {
                 // E.g. This should fail validation, but fails in runtime:
                 // @json(name: 2)
 
-                let attrs = self.eval_type_attrs(&param.attrs);
+                let attrs = self.eval_type_attrs(&param.attrs, scope);
 
                 items.push(TupleItemType::new_with_attrs(
                     param.name.clone(),
@@ -222,7 +220,7 @@ impl<'a> TypeValidator<'a> {
         } else {
             for param in params {
                 let typ = self.eval_type_expr(&param.type_expr, scope);
-                let attrs = self.eval_type_attrs(&param.attrs);
+                let attrs = self.eval_type_attrs(&param.attrs, scope);
 
                 items.push(TupleItemType::new_with_attrs(
                     param.name.clone(),
@@ -289,7 +287,11 @@ impl<'a> TypeValidator<'a> {
         }
     }
 
-    fn eval_type_attrs(&mut self, attrs: &[Src<AttributeExpression>]) -> Vec<TypeAttribute> {
+    fn eval_type_attrs(
+        &mut self,
+        attrs: &[Src<AttributeExpression>],
+        scope: &TypeScope,
+    ) -> Vec<TypeAttribute> {
         attrs
             .iter()
             .map(|expr| {
@@ -297,7 +299,10 @@ impl<'a> TypeValidator<'a> {
                     let items = args
                         .as_ref()
                         .iter()
-                        .map(|a| TupleItem::new(a.name.clone(), self.try_static_eval(&a.expr)))
+                        .map(|a| {
+                            let (val, _) = self.try_static_eval(&a.expr, scope);
+                            TupleItem::new(a.name.clone(), val)
+                        })
                         .collect();
                     Tuple::new(items)
                 });
@@ -332,49 +337,63 @@ impl<'a> TypeValidator<'a> {
         }
     }
 
-    fn try_eval_enum_type(&mut self, values: &[Src<EnumValue>]) -> Option<ScriptType> {
-        let types: Vec<_> = values
-            .iter()
-            .map(|val| self.type_from_value(&val.value, val.loc))
-            .collect();
-
-        let t = self.unify_types(&types);
-
-        t.map(|s| s.cloned())
-    }
-
-    fn try_static_eval(&mut self, expr: &Src<Expression>) -> ScriptValue {
+    fn try_static_eval(
+        &mut self,
+        expr: &Src<Expression>,
+        scope: &TypeScope,
+    ) -> (ScriptValue, Src<ScriptType>) {
         match expr.as_ref() {
             Expression::Literal(literal) => match literal {
-                Literal::Str(s) => ScriptValue::string(Arc::clone(s)),
-                Literal::True => ScriptValue::Boolean(true),
-                Literal::False => ScriptValue::Boolean(false),
-                Literal::Int(n) => ScriptValue::Int(*n),
-                Literal::Char(c) => ScriptValue::Char(*c),
+                Literal::Str(s) => (
+                    ScriptValue::string(Arc::clone(s)),
+                    expr.carry_loc(ScriptType::Str),
+                ),
+                Literal::True => (ScriptValue::Boolean(true), expr.carry_loc(ScriptType::Bool)),
+                Literal::False => (ScriptValue::Boolean(false), expr.carry_loc(ScriptType::Bool)),
+                Literal::Int(n) => (ScriptValue::Int(*n), expr.carry_loc(ScriptType::Int)),
+                Literal::Char(c) => (ScriptValue::Char(*c), expr.carry_loc(ScriptType::Char)),
             },
             Expression::String(parts) => {
                 let mut builder = String::new();
                 for expr in parts {
-                    let val = self.try_static_eval(expr);
+                    let (val, _) = self.try_static_eval(expr, scope);
                     write!(builder, "{}", val).unwrap();
                 }
-                ScriptValue::string(builder)
+                (ScriptValue::string(builder), expr.carry_loc(ScriptType::Str))
             }
             Expression::Addition(lhs, rhs) => {
-                self.try_static_arithmetic(i64::checked_add, lhs, rhs, expr.loc)
+                self.try_static_arithmetic(i64::checked_add, lhs, rhs, scope, expr.loc)
             }
             Expression::Subtraction(lhs, rhs) => {
-                self.try_static_arithmetic(i64::checked_sub, lhs, rhs, expr.loc)
+                self.try_static_arithmetic(i64::checked_sub, lhs, rhs, scope, expr.loc)
             }
             Expression::Multiplication(lhs, rhs) => {
-                self.try_static_arithmetic(i64::checked_mul, lhs, rhs, expr.loc)
+                self.try_static_arithmetic(i64::checked_mul, lhs, rhs, scope, expr.loc)
             }
             Expression::Division(lhs, rhs) => {
-                self.try_static_arithmetic(i64::checked_div, lhs, rhs, expr.loc)
+                self.try_static_arithmetic(i64::checked_div, lhs, rhs, scope, expr.loc)
+            }
+            Expression::PrefixedName(prefix, name) => {
+                if let Some(typedef) = scope.get(prefix) {
+                    match typedef {
+                        TypeDefinition::EnumDefinition(def) => def
+                            .find_value(name)
+                            .map(|v| {
+                                (
+                                    v.value.clone(),
+                                    expr.carry_loc(ScriptType::EnumInstance(def.clone())),
+                                )
+                            })
+                            .unwrap_or_else(invalid_static),
+                        _ => invalid_static(),
+                    }
+                } else {
+                    invalid_static()
+                }
             }
             _ => {
                 self.emit_err(TypeError::invalid_static_expression().at(expr.loc));
-                ScriptValue::opt(None)
+                invalid_static()
             }
         }
     }
@@ -384,37 +403,25 @@ impl<'a> TypeValidator<'a> {
         op: F,
         lhs: &Src<Expression>,
         rhs: &Src<Expression>,
+        scope: &TypeScope,
         loc: Loc,
-    ) -> ScriptValue
+    ) -> (ScriptValue, Src<ScriptType>)
     where
         F: FnOnce(i64, i64) -> Option<i64>,
     {
-        let lhs = self.try_static_eval(lhs);
-        let rhs = self.try_static_eval(rhs);
+        let (lhs, _) = self.try_static_eval(lhs, scope);
+        let (rhs, _) = self.try_static_eval(rhs, scope);
 
-        if let (ScriptValue::Int(lhs), ScriptValue::Int(rhs)) = (lhs, rhs) {
+        let val = if let (ScriptValue::Int(lhs), ScriptValue::Int(rhs)) = (lhs, rhs) {
             op(lhs, rhs)
                 .map(ScriptValue::Int)
                 .unwrap_or(ScriptValue::NaN)
         } else {
             self.emit_err(TypeError::invalid_static_expression().at(loc));
             ScriptValue::NaN
-        }
-    }
-
-    fn type_from_value(&mut self, value: &ScriptValue, loc: Loc) -> Src<ScriptType> {
-        let t = match &value {
-            ScriptValue::Int(_) => ScriptType::Int,
-            ScriptValue::Char(_) => ScriptType::Char,
-            ScriptValue::Boolean(_) => ScriptType::Bool,
-            ScriptValue::String { .. } => ScriptType::Str,
-            _ => {
-                self.emit_err(TypeError::type_not_inferred().at(loc));
-                ScriptType::Unknown
-            }
         };
 
-        Src::new(t, loc)
+        (val, Src::new(ScriptType::Int, loc))
     }
 
     fn emit_err(&mut self, err: TypeError) {
@@ -422,4 +429,8 @@ impl<'a> TypeValidator<'a> {
             emitter.emit(err);
         }
     }
+}
+
+fn invalid_static() -> (ScriptValue, Src<ScriptType>) {
+    (ScriptValue::opt(None), Src::void(ScriptType::Unknown))
 }

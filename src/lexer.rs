@@ -52,6 +52,10 @@ impl<T> Src<T> {
     pub fn into_inner(self) -> T {
         self.inner
     }
+
+    pub fn carry_loc<Y>(&self, v: Y) -> Src<Y> {
+        Src { inner: v, loc: self.loc }
+    }
 }
 
 impl<T> fmt::Debug for Src<T>
