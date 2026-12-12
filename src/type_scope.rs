@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 use crate::{
-    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
+    error::{Emitter, TypeError, TypeResult},
     ident::Ident,
     lexer::{Loc, Src},
     native::NativeTypeRef,
@@ -65,7 +65,7 @@ impl TypeScope {
                 let self_type = ScriptType::from(typedef);
                 Ok(self.with_self_type(self_type))
             } else {
-                Err(TypeError::new(TypeErrorKind::TypeNotFound(prefix.cloned())).at(prefix.loc))
+                Err(TypeError::type_not_found(prefix.cloned()).at(prefix.loc))
             }
         } else {
             Ok(self.clone())
@@ -161,7 +161,7 @@ impl<'a> TypeValidator<'a> {
         let base_type = match self.try_eval_enum_type(&values) {
             Some(t) => t,
             None => {
-                self.emit_err(TypeError::new(TypeErrorKind::EnumHasNoValues).at(def.name.loc));
+                self.emit_err(TypeError::enum_has_no_values().at(def.name.loc));
                 ScriptType::Unknown
             }
         };
@@ -266,10 +266,7 @@ impl<'a> TypeValidator<'a> {
             TypeExpression::TypeName(ident) => match scope.get(ident) {
                 Some(typedef) => ScriptType::from(typedef),
                 None => {
-                    self.emit_err(
-                        TypeError::new(TypeErrorKind::UndefinedReference(ident.cloned()))
-                            .at(type_expr.loc),
-                    );
+                    self.emit_err(TypeError::undefined_reference(ident.cloned()).at(type_expr.loc));
                     ScriptType::Unknown
                 }
             },
@@ -277,7 +274,7 @@ impl<'a> TypeValidator<'a> {
                 if let Some(t) = &scope.self_type {
                     t.clone()
                 } else {
-                    self.emit_err(TypeError::new(TypeErrorKind::SelfNotAllowed).at(type_expr.loc));
+                    self.emit_err(TypeError::self_not_allowed().at(type_expr.loc));
                     ScriptType::Unknown
                 }
             }
@@ -285,7 +282,7 @@ impl<'a> TypeValidator<'a> {
                 if let Some(t) = &scope.expected_type {
                     t.clone()
                 } else {
-                    self.emit_err(TypeError::new(TypeErrorKind::TypeNotInferred).at(type_expr.loc));
+                    self.emit_err(TypeError::type_not_inferred().at(type_expr.loc));
                     ScriptType::Unknown
                 }
             }
@@ -326,13 +323,7 @@ impl<'a> TypeValidator<'a> {
                 if t.accepts(typ) {
                     typ = t;
                 } else if !typ.accepts(t) {
-                    self.emit_err(
-                        TypeError::new(TypeErrorKind::InvalidArgumentType {
-                            expected: typ.cloned(),
-                            actual: t.cloned(),
-                        })
-                        .at(t.loc),
-                    );
+                    self.emit_err(TypeError::invalid_argument(typ.as_ref(), t.as_ref()).at(t.loc));
                 }
             }
             Some(typ.clone())
@@ -382,7 +373,7 @@ impl<'a> TypeValidator<'a> {
                 self.try_static_arithmetic(i64::checked_div, lhs, rhs, expr.loc)
             }
             _ => {
-                self.emit_err(TypeError::new(TypeErrorKind::InvalidStaticExpression).at(expr.loc));
+                self.emit_err(TypeError::invalid_static_expression().at(expr.loc));
                 ScriptValue::opt(None)
             }
         }
@@ -406,7 +397,7 @@ impl<'a> TypeValidator<'a> {
                 .map(ScriptValue::Int)
                 .unwrap_or(ScriptValue::NaN)
         } else {
-            self.emit_err(TypeError::new(TypeErrorKind::InvalidStaticExpression).at(loc));
+            self.emit_err(TypeError::invalid_static_expression().at(loc));
             ScriptValue::NaN
         }
     }
@@ -418,7 +409,7 @@ impl<'a> TypeValidator<'a> {
             ScriptValue::Boolean(_) => ScriptType::Bool,
             ScriptValue::String { .. } => ScriptType::Str,
             _ => {
-                self.emit_err(TypeError::new(TypeErrorKind::TypeNotInferred).at(loc));
+                self.emit_err(TypeError::type_not_inferred().at(loc));
                 ScriptType::Unknown
             }
         };

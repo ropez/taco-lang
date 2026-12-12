@@ -1,6 +1,6 @@
 use std::{
     error,
-    fmt::{self, Write},
+    fmt::{self, Display, Write},
     mem, result,
 };
 
@@ -70,79 +70,9 @@ impl ParseError {
 
 #[derive(Clone, Debug)]
 pub struct TypeError {
-    pub kind: Box<TypeErrorKind>,
+    pub message: String,
     pub hint: Option<String>,
     pub(crate) loc: Option<Loc>,
-}
-
-#[derive(Clone, Debug)]
-pub enum TypeErrorKind {
-    InvalidExpression,
-    InvalidStaticExpression,
-    UndefinedReference(Ident),
-    TypeNotFound(Ident),
-    FunctionAlreadyDefined(Ident),
-    UndefinedMethod {
-        type_name: Ident,
-        method_name: Ident,
-    },
-    UndefinedVariant {
-        type_name: Ident,
-        variant_name: Ident,
-    },
-    UndefinedAttribute {
-        subject: ScriptType,
-        attr_name: Ident,
-    },
-    InvalidArgument {
-        expected: String,
-        actual: ScriptType,
-    },
-    InvalidArgumentType {
-        expected: ScriptType,
-        actual: ScriptType,
-    },
-    IncompatiblePipe {
-        lhs: ScriptType,
-        rhs: ScriptType,
-    },
-    MissingArgument {
-        name: Option<Ident>,
-        expected: TupleType,
-        actual: TupleType,
-    },
-    UnexpectedArgument {
-        expected: TupleType,
-        actual: TupleType,
-    },
-    MissingDestructureArgument {
-        name: Option<Ident>,
-        actual: TupleType,
-    },
-    UnexpectedDestructureArgument {
-        actual: TupleType,
-    },
-    InvalidDestructure(ScriptType),
-    InvalidIterable(ScriptType),
-    InvalidQuestion(ScriptType),
-    InvalidCoalesce(ScriptType),
-    InvalidCallable(ScriptType),
-    InvalidMapTo(ScriptType),
-    InvalidReturnType {
-        expected: ScriptType,
-        actual: ScriptType,
-    },
-    TryNotAllowed,
-    SelfNotAllowed,
-    TypeNotInferred,
-    MissingReturnStatement,
-    EmptyList,
-    TypeAssertionFailed(String),
-    PatternAlreadyExhausted,
-    PatternNotExhausted(ScriptType),
-    InvalidPattern(ScriptType, ScriptType),
-    MatchHasNoArms,
-    EnumHasNoValues,
 }
 
 impl fmt::Display for TypeError {
@@ -154,38 +84,12 @@ impl fmt::Display for TypeError {
 // Promote ArgumentError to "Error" below
 
 impl TypeError {
-    pub fn new(kind: TypeErrorKind) -> Self {
+    pub fn new(message: impl ToString) -> Self {
         Self {
-            kind: kind.into(),
+            message: message.to_string(),
             hint: None,
             loc: None,
         }
-    }
-
-    pub fn invalid_argument(expected: impl Into<String>, actual: ScriptType) -> Self {
-        Self::new(TypeErrorKind::InvalidArgument {
-            expected: expected.into(),
-            actual,
-        })
-    }
-
-    pub fn expected_type(expected: ScriptType, actual: ScriptType) -> Self {
-        Self::new(TypeErrorKind::InvalidArgumentType { expected, actual })
-    }
-
-    pub fn expected_number(actual: ScriptType) -> Self {
-        Self::expected_type(ScriptType::Int, actual)
-    }
-
-    pub fn expected_bool(actual: ScriptType) -> Self {
-        Self::expected_type(ScriptType::Bool, actual)
-    }
-
-    pub fn invalid_pattern(expected: ScriptType, pattern: &MatchPattern) -> Self {
-        Self::new(TypeErrorKind::InvalidPattern(
-            expected,
-            found_pattern_type(pattern),
-        ))
     }
 
     pub fn with_hint(self, hint: impl Into<String>) -> Self {
@@ -202,112 +106,170 @@ impl TypeError {
         }
     }
 
-    pub(crate) fn into_source_error(self, source: &str) -> Error {
-        let msg = self.message();
-
-        Error::new(msg, self.hint, source, self.loc.unwrap_or(Loc::start()))
+    pub fn invalid_argument(expected: impl Display, actual: impl Display) -> Self {
+        Self::new(format!(
+            "Invalid argument, expected '{}', found '{}'",
+            expected, actual
+        ))
     }
 
-    pub fn message(&self) -> String {
-        match self.kind.as_ref() {
-            TypeErrorKind::UndefinedReference(ident) => format!("Undefined reference: {ident}"),
-            TypeErrorKind::TypeNotFound(ident) => format!("Type not found: {ident}"),
-            TypeErrorKind::FunctionAlreadyDefined(ident) => {
-                format!("A function named {ident} is already defined")
-            }
-            TypeErrorKind::UndefinedMethod {
-                type_name,
-                method_name,
-            } => format!("Method not found: '{method_name}' for {type_name}"),
-            TypeErrorKind::UndefinedVariant {
-                type_name,
-                variant_name,
-            } => format!("Variant not found: {variant_name} in {type_name}"),
-            TypeErrorKind::UndefinedAttribute { subject, attr_name } => {
-                format!("Attribute not found: '{attr_name}' in {subject}")
-            }
-            TypeErrorKind::InvalidArgument { expected, actual } => {
-                format!("Expected {expected}, found '{actual}'")
-            }
-            TypeErrorKind::InvalidArgumentType { expected, actual } => {
-                format!("Expected '{expected}', found '{actual}'")
-            }
-            TypeErrorKind::IncompatiblePipe { lhs, rhs } => {
-                format!("Incompatible pipe '{lhs}' to '{rhs}'")
-            }
-            TypeErrorKind::MissingArgument {
-                name,
-                expected,
-                actual,
-            } => {
-                if let Some(ident) = name {
-                    format!("Missing argument '{ident}': Expected '{expected}', found '{actual}'")
-                } else {
-                    format!("Missing positional argument: Expected '{expected}', found '{actual}'")
-                }
-            }
-            TypeErrorKind::UnexpectedArgument { expected, actual } => {
-                format!("Unexpected argument. Expected {expected}, found {actual}")
-            }
-            TypeErrorKind::MissingDestructureArgument { name, actual } => {
-                if let Some(ident) = name {
-                    format!("Missing value for '{ident}': Found '{actual}'")
-                } else {
-                    format!("Missing value: Found '{actual}'")
-                }
-            }
-            TypeErrorKind::UnexpectedDestructureArgument { actual } => {
-                format!("Too many values found. Found {actual}")
-            }
-            TypeErrorKind::InvalidReturnType { expected, actual } => {
-                if expected.is_never() {
-                    format!("Unexpected return value: Expected no value, found '{actual}'")
-                } else {
-                    format!("Incompatible return type: Expected '{expected}', found '{actual}'")
-                }
-            }
-            TypeErrorKind::MissingReturnStatement => "Missing return statement".into(),
-            TypeErrorKind::EmptyList => "List is always empty".into(),
-            TypeErrorKind::InvalidExpression => "Expected expression".into(),
-            TypeErrorKind::InvalidStaticExpression => {
-                "Expression can not be evaluated statically".into()
-            }
-            TypeErrorKind::InvalidDestructure(actual) => {
-                format!("Invalid destructure: Expected a tuple, found '{actual}'")
-            }
-            TypeErrorKind::InvalidIterable(actual) => {
-                format!("Expected iterable, found '{actual}'")
-            }
-            TypeErrorKind::InvalidQuestion(actual) => {
-                format!("Expected fallible or option type, found '{actual}'")
-            }
-            TypeErrorKind::InvalidCoalesce(actual) => {
-                format!("Expected option type, found '{actual}'")
-            }
-            TypeErrorKind::InvalidCallable(actual) => {
-                format!("Expected a callable, found '{actual}'")
-            }
-            TypeErrorKind::InvalidMapTo(actual) => {
-                format!("Expected a list of tuples, found '{actual}'")
-            }
-            TypeErrorKind::TryNotAllowed => "Question operator not allowed here".into(),
-            TypeErrorKind::SelfNotAllowed => "Self argument not allowed here".into(),
-            TypeErrorKind::TypeNotInferred => "Type can not be inferred".into(),
-            TypeErrorKind::TypeAssertionFailed(msg) => {
-                format!("Assertion failed during static analysis.\n\t{msg}")
-            }
-            TypeErrorKind::InvalidPattern(expected_type, actual) => {
-                format!("Invalid pattern for {expected_type}, found {actual}")
-            }
-            TypeErrorKind::PatternAlreadyExhausted => {
-                "This pattern is already fully exhausted".into()
-            }
-            TypeErrorKind::PatternNotExhausted(actual) => {
-                format!("Type not fully exhausted by patterns. Found {actual}")
-            }
-            TypeErrorKind::MatchHasNoArms => "Match expression has no arms".into(),
-            TypeErrorKind::EnumHasNoValues => "Enum has no values".into(),
-        }
+    pub fn missing_argument(name: Option<&Ident>, expected: impl Display) -> Self {
+        let message = if let Some(ident) = name {
+            format!("Missing argument '{ident}': Expected '{expected}'")
+        } else {
+            format!("Missing positional argument: Expected '{expected}'")
+        };
+        Self::new(message)
+    }
+
+    pub fn unexpected_argument(expected: &TupleType) -> Self {
+        Self::new(format!("Unexpected argument. Expected {expected}"))
+    }
+
+    pub fn invalid_return_type(expected: &ScriptType, actual: impl Display) -> Self {
+        let message = if expected.is_never() {
+            format!("Unexpected return value: Expected no value, found '{actual}'")
+        } else {
+            format!("Incompatible return type: Expected '{expected}', found '{actual}'")
+        };
+        Self::new(message)
+    }
+
+    pub fn expected_type(expected: impl Display, actual: impl Display) -> Self {
+        Self::new(format!("Expected '{expected}', found '{actual}'"))
+    }
+
+    pub fn undefined_reference(ident: impl Display) -> Self {
+        Self::new(format!("Undefined reference: {ident}"))
+    }
+
+    pub fn type_not_found(ident: impl Display) -> Self {
+        Self::new(format!("Type not found: {ident}"))
+    }
+
+    pub fn function_already_defined(ident: impl Display) -> Self {
+        Self::new(format!("A function named {ident} is already defined"))
+    }
+
+    pub fn expected_number(actual: impl Display) -> Self {
+        Self::expected_type(ScriptType::Int, actual)
+    }
+
+    pub fn expected_bool(actual: impl Display) -> Self {
+        Self::expected_type(ScriptType::Bool, actual)
+    }
+
+    pub fn invalid_pattern(expected: ScriptType, pattern: &MatchPattern) -> Self {
+        let actual = found_pattern_type(pattern);
+        Self::new(format!("Invalid pattern for {expected}, found {actual}"))
+    }
+
+    pub fn invalid_callable(actual: ScriptType) -> Self {
+        Self::new(format!("Expected a callable, found '{actual}'"))
+    }
+
+    pub fn pattern_already_exhausted() -> Self {
+        Self::new("This pattern is already fully exhausted")
+    }
+
+    pub fn pattern_not_fully_exhausted(actual: impl Display) -> Self {
+        Self::new(format!(
+            "Type not fully exhausted by patterns. Found {actual}"
+        ))
+    }
+
+    pub fn enum_has_no_values() -> Self {
+        Self::new("Enum has no values")
+    }
+
+    pub fn try_not_allowed() -> Self {
+        Self::new("Question operator not allowed here")
+    }
+
+    pub fn self_not_allowed() -> Self {
+        Self::new("Self argument not allowed here")
+    }
+
+    pub fn type_not_inferred() -> Self {
+        Self::new("Type can not be inferred")
+    }
+
+    pub fn missing_return_statement() -> Self {
+        Self::new("Missing return statement")
+    }
+
+    pub fn invalid_static_expression() -> Self {
+        Self::new("Expression can not be evaluated statically")
+    }
+
+    pub fn expected_expression() -> Self {
+        Self::new(format!("Expected expression"))
+    }
+
+    pub fn invalid_question(actual: impl Display) -> Self {
+        Self::new(format!(
+            "Expected fallible or option type, found '{actual}'"
+        ))
+    }
+
+    pub fn expected_option(actual: impl Display) -> Self {
+        Self::new(format!("Expected option type, found '{actual}'"))
+    }
+
+    pub fn expected_callable(actual: impl Display) -> Self {
+        Self::new(format!("Expected a callable, found '{actual}'"))
+    }
+
+    pub fn expected_iterable(actual: impl Display) -> Self {
+        Self::new(format!("Expected iterable, found '{actual}'"))
+    }
+
+    pub fn invalid_map_to(actual: impl Display) -> Self {
+        Self::new(format!("Expected a list of tuples, found '{actual}'"))
+    }
+
+    pub fn list_always_empty() -> Self {
+        Self::new("List is always empty")
+    }
+
+    pub fn variant_not_found(type_name: &Ident, variant_name: &Ident) -> Self {
+        Self::new(format!("Variant not found: {variant_name} in {type_name}"))
+    }
+
+    pub fn method_not_found(type_name: &Ident, method_name: &Ident) -> Self {
+        Self::new(format!("Method not found: '{method_name}' for {type_name}"))
+    }
+
+    pub fn attribute_not_found(subject: impl Display, attr_name: &Ident) -> Self {
+        Self::new(format!("Attribute not found: '{attr_name}' in {subject}"))
+    }
+
+    pub fn invalid_destructure(actual: impl Display) -> Self {
+        Self::new(format!(
+            "Invalid destructure: Expected a tuple, found '{actual}'"
+        ))
+    }
+
+    pub fn missing_destructure_argument(name: Option<&Ident>, actual: impl Display) -> Self {
+        let message = if let Some(ident) = name {
+            format!("Missing value for '{ident}': Found '{actual}'")
+        } else {
+            format!("Missing value: Found '{actual}'")
+        };
+        Self::new(message)
+    }
+
+    pub fn unexpected_destructure_argument(actual: impl Display) -> Self {
+        Self::new(format!("Too many values found. Found {actual}"))
+    }
+
+    pub(crate) fn into_source_error(self, source: &str) -> Error {
+        Error::new(
+            self.message,
+            self.hint,
+            source,
+            self.loc.unwrap_or(Loc::start()),
+        )
     }
 }
 

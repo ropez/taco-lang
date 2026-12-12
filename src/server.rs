@@ -193,7 +193,7 @@ fn handle_request(
 
                         report
                             .items
-                            .push(Diagnostic::new_simple(range, err.message()));
+                            .push(Diagnostic::new_simple(range, err.message));
                     }
                 }
             }

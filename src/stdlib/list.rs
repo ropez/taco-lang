@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     Builder,
-    error::{ScriptError, ScriptResult, TypeError, TypeErrorKind, TypeResult},
+    error::{ScriptError, ScriptResult, TypeError, TypeResult},
     ident::global,
     interpreter::Interpreter,
     native::{NativeFunction, NativeMethod},
@@ -410,7 +410,7 @@ impl ListMethod for ListUnzip {
 
     fn list_return_type(&self, inner: &ScriptType, _: &TupleType) -> TypeResult<ScriptType> {
         let Some(tuple_typ) = inner.as_tuple() else {
-            return Err(TypeError::new(TypeErrorKind::InvalidMapTo(inner.clone())));
+            return Err(TypeError::invalid_map_to(inner));
         };
 
         let types: Vec<_> = tuple_typ
@@ -844,10 +844,7 @@ impl ListMethod for ListFlatten {
         let res = match inner {
             ScriptType::List(i) => Ok(ScriptType::clone(i)),
             ScriptType::Range => Ok(ScriptType::Int),
-            _ => Err(TypeError::new(TypeErrorKind::InvalidArgument {
-                expected: "list of lists".into(),
-                actual: inner.clone(),
-            })),
+            _ => Err(TypeError::invalid_argument("list of lists", inner)),
         };
         res.map(ScriptType::list_of)
     }
@@ -873,7 +870,7 @@ pub(crate) struct ListMapTo;
 impl ListMethod for ListMapTo {
     fn list_arguments_type(&self, inner: &ScriptType) -> TypeResult<TupleType> {
         let Some(tuple_typ) = inner.as_tuple() else {
-            return Err(TypeError::new(TypeErrorKind::InvalidMapTo(inner.clone())));
+            return Err(TypeError::invalid_map_to(inner));
         };
         Ok(TupleType::from_single(ScriptType::Function(
             FunctionType::new(tuple_typ.clone(), ScriptType::Infer(1)),
@@ -1009,9 +1006,7 @@ where
             ScriptType::EmptyList => self.empty_list_arguments_type(),
             ScriptType::List(inner) => self.list_arguments_type(inner),
             ScriptType::Range => self.list_arguments_type(&ScriptType::Int),
-            _ => Err(TypeError::new(TypeErrorKind::InvalidIterable(
-                subject.clone(),
-            ))),
+            _ => Err(TypeError::expected_iterable(subject)),
         }
     }
 
@@ -1021,9 +1016,7 @@ where
             ScriptType::EmptyList => self.empty_list_return_type(arguments),
             ScriptType::List(inner) => self.list_return_type(inner, arguments),
             ScriptType::Range => self.list_return_type(&ScriptType::Int, arguments),
-            _ => Err(TypeError::new(TypeErrorKind::InvalidIterable(
-                subject.clone(),
-            ))),
+            _ => Err(TypeError::expected_iterable(subject)),
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::{fmt, slice, sync::Arc};
 
 use crate::{
-    error::{TypeError, TypeErrorKind, TypeResult},
+    error::{TypeError, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
     lexer::{Loc, Src},
@@ -239,7 +239,7 @@ impl ScriptType {
                 method.arguments_type(subject_typ)
             }
             ScriptType::NativeTypeMethodBound(method, typedef) => method.arguments_type(typedef),
-            _ => Err(TypeError::new(TypeErrorKind::InvalidCallable(self.clone()))),
+            _ => Err(TypeError::invalid_callable(self.clone())),
         }
     }
 
@@ -255,7 +255,7 @@ impl ScriptType {
             ScriptType::NativeTypeMethodBound(method, typedef) => {
                 method.return_type(typedef, arguments)
             }
-            _ => Err(TypeError::new(TypeErrorKind::InvalidCallable(self.clone()))),
+            _ => Err(TypeError::invalid_callable(self.clone())),
         }
     }
 
@@ -267,22 +267,17 @@ impl ScriptType {
         matches!(self, Self::Never)
     }
 
-    pub fn downcast_ext<T>(&self, expexted: impl Into<String>) -> TypeResult<&T>
+    pub fn downcast_ext<T>(&self, expected: impl Into<String>) -> TypeResult<&T>
     where
         T: NativeType + 'static,
     {
         if let ScriptType::Native(value) = self {
-            value.as_any().downcast_ref::<T>().ok_or_else(|| {
-                TypeError::new(TypeErrorKind::InvalidArgument {
-                    expected: expexted.into(),
-                    actual: self.clone(),
-                })
-            })
+            value
+                .as_any()
+                .downcast_ref::<T>()
+                .ok_or_else(|| TypeError::invalid_argument(expected.into(), self.clone()))
         } else {
-            Err(TypeError::new(TypeErrorKind::InvalidArgument {
-                expected: expexted.into(),
-                actual: self.clone(),
-            }))
+            Err(TypeError::invalid_argument(expected.into(), self.clone()))
         }
     }
 }
@@ -602,11 +597,10 @@ impl TupleType {
 
     pub fn at_pos(&self, n: usize) -> TypeResult<&ScriptType> {
         self.positional().nth(n).ok_or_else(|| {
-            TypeError::new(TypeErrorKind::MissingArgument {
-                name: None,
-                expected: TupleType::identity(), // XXX
-                actual: self.clone(),
-            })
+            TypeError::missing_argument(
+                None,
+                TupleType::identity(), // XXX
+            )
         })
     }
 

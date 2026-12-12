@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{
-    error::{Emitter, TypeError, TypeErrorKind, TypeResult},
+    error::{Emitter, TypeError},
     ident::Ident,
     lexer::{Loc, Src},
     parser::{Literal, MatchPattern, MatchPatternItem},
@@ -52,7 +52,7 @@ impl<'a> PatternValidator<'a> {
 
             // XXX spaces might be equivalent but not equal by direct comparison
             if next_remaining == remaining && !is_unknown {
-                let err = TypeError::new(TypeErrorKind::PatternAlreadyExhausted).at(pattern.loc);
+                let err = TypeError::pattern_already_exhausted().at(pattern.loc);
                 self.emit_err(match pattern.as_ref() {
                     MatchPattern::Assignee(n) => {
                         err.with_hint(format!("'{n}' is treated as a variable name here"))
