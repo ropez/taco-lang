@@ -7,7 +7,7 @@ use std::{
 use crate::{
     error::{Emitter, TypeError},
     ident::Ident,
-    lexer::{Loc, Src},
+    lexer::{AtLoc, Loc, Src},
     parser::{Literal, MatchPattern, MatchPatternItem},
     script_type::{ScriptType, TupleType, UnionType},
 };
@@ -92,7 +92,7 @@ impl<'a> PatternValidator<'a> {
             } else {
                 // Insert placeholder pattern for alignment.
                 // Maybe this is an error in some cases!
-                resolved.push(Src::new(MatchPattern::Discard, Loc::void()));
+                resolved.push(MatchPattern::Discard.at(Loc::void()));
             }
         }
 

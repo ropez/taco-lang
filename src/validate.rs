@@ -10,7 +10,7 @@ use crate::{
     error::{Emitter, TypeError, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
-    lexer::{Loc, Src},
+    lexer::{AtLoc, Loc, Src},
     parser::{
         ArgumentExpression, Assignee, CallExpression, Expression, Function, Literal, MatchArm,
         MatchPattern, MatchPatternItem, Statement,
@@ -95,7 +95,7 @@ impl Scope {
     pub(crate) fn lookup_local(&self, name: &Ident) -> Option<Src<ScriptType>> {
         self.locals
             .get(name)
-            .and_then(|t| self.lookup.get(name).map(|l| Src::new(t.clone(), *l)))
+            .and_then(|t| self.lookup.get(name).map(|l| t.clone().at(*l)))
     }
 
     // XXX Maybe this should simple take Src<Ident>
@@ -160,10 +160,7 @@ impl ReturnType {
 
     fn into_opt(self) -> Self {
         Self {
-            typ: Src::new(
-                ScriptType::Opt(Box::new(ScriptType::clone(&self.typ))),
-                self.typ.loc,
-            ),
+            typ: ScriptType::Opt(Box::new(ScriptType::clone(&self.typ))).at(self.typ.loc),
             ..self
         }
     }
@@ -348,7 +345,7 @@ impl Validator {
             Statement::Expression(expr) => {
                 let typ = self.validate_expr(expr, scope)?;
 
-                return_type = Some(ReturnType::implicit(Src::new(typ, expr.loc)));
+                return_type = Some(ReturnType::implicit(typ.at(expr.loc)));
             }
             Statement::Return(expr) => {
                 if let Some(expr) = expr {
@@ -367,7 +364,7 @@ impl Validator {
                         }
                     }
 
-                    return_type = Some(ReturnType::explicit(Src::new(typ, expr.loc)));
+                    return_type = Some(ReturnType::explicit(typ.at(expr.loc)));
                 } else {
                     match &scope.allowed_return_type {
                         None => {}
@@ -399,8 +396,7 @@ impl Validator {
         expr: &Src<Expression>,
         scope: &Scope,
     ) -> TypeResult<Src<ScriptType>> {
-        let typ = self.validate_expr(expr, scope)?;
-        Ok(Src::new(typ, expr.loc))
+        Ok(self.validate_expr(expr, scope)?.at(expr.loc))
     }
 
     fn validate_expr(&mut self, expr: &Src<Expression>, scope: &Scope) -> TypeResult<ScriptType> {
@@ -1116,7 +1112,7 @@ impl Validator {
                 let typ = scope.arguments.clone();
                 let arg = ArgumentExpressionType {
                     name: None,
-                    value: Src::new(ScriptType::Tuple(typ), *loc),
+                    value: ScriptType::Tuple(typ).at(*loc),
                 };
                 let mut found_types = HashMap::new();
                 self.validate_single_arg(
@@ -1317,7 +1313,7 @@ impl Validator {
                 let typ = self
                     .type_validator()
                     .unify_types(&types)
-                    .unwrap_or(Src::new(ScriptType::None, Loc::void()));
+                    .unwrap_or(ScriptType::None.at(Loc::void()));
                 Some(ReturnType::explicit(typ))
             }
             (Some(typ), None) | (None, Some(typ)) if typ.is_explicit => Some(typ.into_opt()),

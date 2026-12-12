@@ -1,3 +1,4 @@
+use std::cmp;
 use std::collections::VecDeque;
 use std::{fmt, ops, result, sync::Arc};
 
@@ -28,6 +29,13 @@ impl Loc {
         Self { start, end }
     }
 
+    pub fn span(start: Loc, end: Loc) -> Self {
+        Self {
+            start: cmp::min(start.start, end.start),
+            end: cmp::max(start.end, end.end),
+        }
+    }
+
     pub fn contains(&self, pos: usize) -> bool {
         self.start <= pos && self.end > pos
     }
@@ -51,10 +59,6 @@ where
 impl<T> Src<T> {
     pub fn into_inner(self) -> T {
         self.inner
-    }
-
-    pub fn carry_loc<Y>(&self, v: Y) -> Src<Y> {
-        Src { inner: v, loc: self.loc }
     }
 }
 
@@ -91,6 +95,17 @@ impl<T> ops::Deref for Src<T> {
 
     fn deref(&self) -> &Self::Target {
         &self.inner
+    }
+}
+
+// Add .at() to all types in this crate
+pub(crate) trait AtLoc: Sized {
+    fn at(self, loc: Loc) -> Src<Self>;
+}
+
+impl<T> AtLoc for T {
+    fn at(self, loc: Loc) -> Src<Self> {
+        Src::new(self, loc)
     }
 }
 
@@ -341,7 +356,7 @@ impl<'a> Tokenizer<'a> {
 
         let s = self.find_inner_str(delimiter_str)?;
 
-        Ok(Src::new(s, self.loc))
+        Ok(s.at(self.loc))
     }
 
     fn skip_blanks(&mut self) {

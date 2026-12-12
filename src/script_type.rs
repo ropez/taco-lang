@@ -4,7 +4,7 @@ use crate::{
     error::{TypeError, TypeResult},
     fmt::fmt_tuple,
     ident::Ident,
-    lexer::{Loc, Src},
+    lexer::{AtLoc, Loc, Src},
     native::{NativeFunctionRef, NativeMethodRef, NativeType, NativeTypeMethodRef, NativeTypeRef},
     parser::Function,
     script_value::{ScriptValue, Tuple},
@@ -514,7 +514,7 @@ impl TupleItemType {
     }
 
     pub fn named(name: impl Into<Ident>, value: ScriptType) -> Self {
-        Self::new(Some(Src::new(name.into(), Loc::void())), value)
+        Self::new(Some(name.into().at(Loc::void())), value)
     }
 
     pub fn unnamed(value: ScriptType) -> Self {
@@ -523,7 +523,7 @@ impl TupleItemType {
 
     pub fn optional(name: impl Into<Ident>, value: ScriptType) -> Self {
         Self::new(
-            Some(Src::new(name.into(), Loc::void())),
+            Some(name.into().at(Loc::void())),
             ScriptType::Opt(value.into()),
         )
     }
@@ -619,7 +619,7 @@ impl TupleType {
             a.name
                 .as_ref()
                 .filter(|n| n.as_ref() == &key)
-                .map(|n| Src::new(a.value.clone(), n.loc))
+                .map(|n| a.value.clone().at(n.loc))
         })
     }
 

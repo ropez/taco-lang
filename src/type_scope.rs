@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt::Write, sync::Arc};
 use crate::{
     error::{Emitter, TypeError, TypeResult},
     ident::Ident,
-    lexer::{Loc, Src},
+    lexer::{AtLoc, Loc, Src},
     native::NativeTypeRef,
     parser::{
         AttributeExpression, EnumExpression, Expression, Function, Literal, ParamExpression,
@@ -346,12 +346,12 @@ impl<'a> TypeValidator<'a> {
             Expression::Literal(literal) => match literal {
                 Literal::Str(s) => (
                     ScriptValue::string(Arc::clone(s)),
-                    expr.carry_loc(ScriptType::Str),
+                    ScriptType::Str.at(expr.loc),
                 ),
-                Literal::True => (ScriptValue::Boolean(true), expr.carry_loc(ScriptType::Bool)),
-                Literal::False => (ScriptValue::Boolean(false), expr.carry_loc(ScriptType::Bool)),
-                Literal::Int(n) => (ScriptValue::Int(*n), expr.carry_loc(ScriptType::Int)),
-                Literal::Char(c) => (ScriptValue::Char(*c), expr.carry_loc(ScriptType::Char)),
+                Literal::True => (ScriptValue::Boolean(true), ScriptType::Bool.at(expr.loc)),
+                Literal::False => (ScriptValue::Boolean(false), ScriptType::Bool.at(expr.loc)),
+                Literal::Int(n) => (ScriptValue::Int(*n), ScriptType::Int.at(expr.loc)),
+                Literal::Char(c) => (ScriptValue::Char(*c), ScriptType::Char.at(expr.loc)),
             },
             Expression::String(parts) => {
                 let mut builder = String::new();
@@ -359,7 +359,7 @@ impl<'a> TypeValidator<'a> {
                     let (val, _) = self.try_static_eval(expr, scope);
                     write!(builder, "{}", val).unwrap();
                 }
-                (ScriptValue::string(builder), expr.carry_loc(ScriptType::Str))
+                (ScriptValue::string(builder), ScriptType::Str.at(expr.loc))
             }
             Expression::Addition(lhs, rhs) => {
                 self.try_static_arithmetic(i64::checked_add, lhs, rhs, scope, expr.loc)
@@ -381,7 +381,7 @@ impl<'a> TypeValidator<'a> {
                             .map(|v| {
                                 (
                                     v.value.clone(),
-                                    expr.carry_loc(ScriptType::EnumInstance(def.clone())),
+                                    (ScriptType::EnumInstance(def.clone())).at(expr.loc),
                                 )
                             })
                             .unwrap_or_else(invalid_static),
@@ -421,7 +421,7 @@ impl<'a> TypeValidator<'a> {
             ScriptValue::NaN
         };
 
-        (val, Src::new(ScriptType::Int, loc))
+        (val, ScriptType::Int.at(loc))
     }
 
     fn emit_err(&mut self, err: TypeError) {

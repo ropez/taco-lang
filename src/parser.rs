@@ -1,13 +1,9 @@
-use std::{
-    cmp::{self},
-    result,
-    sync::Arc,
-};
+use std::{result, sync::Arc};
 
 use crate::{
     error::{ParseError, ParseErrorKind},
     ident::Ident,
-    lexer::{self, Loc, PeekableTokenizer, QuotationKind, Src, Token, TokenKind},
+    lexer::{self, AtLoc, Loc, PeekableTokenizer, QuotationKind, Src, Token, TokenKind},
 };
 
 type Result<T> = result::Result<T, ParseError>;
@@ -435,8 +431,8 @@ impl<'a> Parser<'a> {
                     if let Some(TokenKind::Assign) = self.iter.peek_nth_kind(1)? {
                         let token = self.expect_token()?;
                         self.expect_kind(TokenKind::Assign)?;
-                        let assignee = Assignee::scalar(Src::new(name.clone(), token.loc));
-                        let assignee = Src::new(assignee, token.loc);
+                        let assignee = Assignee::scalar(name.clone().at(token.loc));
+                        let assignee = assignee.at(token.loc);
                         let value = self.parse_expression(0)?;
                         ast.push(Statement::Assignment { assignee, value });
                         self.expect_end_of_line()?;
@@ -582,48 +578,46 @@ impl<'a> Parser<'a> {
         let token = self.expect_token()?;
 
         let expr = match token.as_ref() {
-            TokenKind::Identifier(s) => {
-                self.handle_identifier_expr(Src::new(s.clone(), token.loc), bp)?
-            }
+            TokenKind::Identifier(s) => self.handle_identifier_expr(s.clone().at(token.loc), bp)?,
             TokenKind::Exclamation => {
                 // FIX continuation: !foo || bar
                 let expr = self.parse_expression(bp)?;
-                let loc = wrap_locations(token.loc, expr.loc);
-                Src::new(Expression::LogicNot(expr.into()), loc)
+                let loc = Loc::span(token.loc, expr.loc);
+                Expression::LogicNot(expr.into()).at(loc)
             }
             TokenKind::Quotation(quotation) => {
                 let expr = self.parse_string(quotation, token.loc)?;
                 self.parse_continuation(expr, bp)?
             }
             TokenKind::Char(c) => {
-                let e = Src::new(Expression::Literal(Literal::Char(*c)), token.loc);
+                let e = Expression::Literal(Literal::Char(*c)).at(token.loc);
                 self.parse_continuation(e, bp)?
             }
             TokenKind::Number(n) => {
-                let e = Src::new(Expression::Literal(Literal::Int(*n)), token.loc);
+                let e = Expression::Literal(Literal::Int(*n)).at(token.loc);
                 self.parse_continuation(e, bp)?
             }
             TokenKind::Minus => {
                 let expr = self.parse_expression(constants::BP_NEGATE)?;
-                let loc = wrap_locations(token.loc, expr.loc);
+                let loc = Loc::span(token.loc, expr.loc);
 
                 // Handle minus literal number
                 let expr = match expr.as_ref() {
                     Expression::Literal(Literal::Int(n)) => Expression::Literal(Literal::Int(-n)),
                     _ => Expression::Negate(expr.into()),
                 };
-                self.parse_continuation(Src::new(expr, loc), bp)?
+                self.parse_continuation(expr.at(loc), bp)?
             }
             TokenKind::True => {
-                let e = Src::new(Expression::Literal(Literal::True), token.loc);
+                let e = Expression::Literal(Literal::True).at(token.loc);
                 self.parse_continuation(e, bp)?
             }
             TokenKind::False => {
-                let e = Src::new(Expression::Literal(Literal::False), token.loc);
+                let e = Expression::Literal(Literal::False).at(token.loc);
                 self.parse_continuation(e, bp)?
             }
             TokenKind::Arguments => {
-                let e = Src::new(Expression::Arguments, token.loc);
+                let e = Expression::Arguments.at(token.loc);
                 self.parse_continuation(e, bp)?
             }
             TokenKind::Fun => {
@@ -637,14 +631,14 @@ impl<'a> Parser<'a> {
 
                 let body = self.parse_block(false)?;
 
-                let loc = wrap_locations(token.loc, params.loc);
+                let loc = Loc::span(token.loc, params.loc);
                 let fun = Arc::new(Function {
                     body,
                     params,
                     type_expr,
                 });
 
-                let expr = Src::new(Expression::Function(fun), loc);
+                let expr = Expression::Function(fun).at(loc);
                 self.parse_continuation(expr, bp)?
             }
             TokenKind::LeftBrace => {
@@ -656,14 +650,14 @@ impl<'a> Parser<'a> {
                 let list =
                     self.parse_inner_list(TokenKind::RightSquare, |p| p.parse_expression(0))?;
                 let e = self.expect_kind(TokenKind::RightSquare)?;
-                let expr = Src::new(Expression::List(list), wrap_locations(token.loc, e.loc));
+                let expr = Expression::List(list).at(Loc::span(token.loc, e.loc));
                 self.parse_continuation(expr, 0)?
             }
             TokenKind::LeftParen => {
                 let args = self.parse_inner_args()?;
                 let e = self.expect_kind(TokenKind::RightParen)?;
-                let args = Src::new(args, wrap_locations(token.loc, e.loc));
-                let expr = Src::new(Expression::Tuple(args), wrap_locations(token.loc, e.loc));
+                let loc = Loc::span(token.loc, e.loc);
+                let expr = Expression::Tuple(args.at(loc)).at(loc);
                 self.parse_continuation(expr, 0)?
             }
             TokenKind::Match => {
@@ -672,14 +666,12 @@ impl<'a> Parser<'a> {
                 self.expect_kind(TokenKind::LeftBrace)?;
                 let arms = self.parse_match_arms()?;
                 let e = self.expect_kind(TokenKind::RightBrace)?;
-                let expr = Src::new(
-                    Expression::Match {
-                        expr: expr.into(),
-                        arms,
-                        is_opt,
-                    },
-                    wrap_locations(token.loc, e.loc),
-                );
+                let expr = Expression::Match {
+                    expr: expr.into(),
+                    arms,
+                    is_opt,
+                }
+                .at(Loc::span(token.loc, e.loc));
                 self.parse_continuation(expr, 0)?
             }
             _ => return Err(ParseError::unexpected_token().at(token.loc)),
@@ -742,12 +734,12 @@ impl<'a> Parser<'a> {
         }
         if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
             let name = self.expect_ident()?;
-            let loc = wrap_locations(ident.loc, name.loc);
-            let expr = Src::new(Expression::PrefixedName(ident, name), loc);
+            let loc = Loc::span(ident.loc, name.loc);
+            let expr = Expression::PrefixedName(ident, name).at(loc);
             self.parse_continuation(expr, bp)
         } else {
             let loc = ident.loc;
-            let expr = Src::new(Expression::Ref(ident), loc);
+            let expr = Expression::Ref(ident).at(loc);
             self.parse_continuation(expr, bp)
         }
     }
@@ -764,8 +756,8 @@ impl<'a> Parser<'a> {
                     } else {
                         self.expect_token()?;
                         let rhs = self.parse_expression(BP_PIPE)?;
-                        let loc = wrap_locations(lhs.loc, rhs.loc);
-                        let expr = Src::new(Expression::Pipe(lhs.into(), rhs.into()), loc);
+                        let loc = Loc::span(lhs.loc, rhs.loc);
+                        let expr = Expression::Pipe(lhs.into(), rhs.into()).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -814,8 +806,8 @@ impl<'a> Parser<'a> {
                     } else {
                         self.expect_token()?;
                         let pattern = self.parse_match_pattern()?;
-                        let loc = wrap_locations(lhs.loc, pattern.loc);
-                        let expr = Src::new(Expression::Matches(lhs.into(), pattern.into()), loc);
+                        let loc = Loc::span(lhs.loc, pattern.loc);
+                        let expr = Expression::Matches(lhs.into(), pattern.into()).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -825,14 +817,12 @@ impl<'a> Parser<'a> {
                     } else {
                         self.expect_token()?;
                         let key = self.expect_ident()?;
-                        let loc = wrap_locations(lhs.loc, key.loc);
-                        let expr = Src::new(
-                            Expression::Access {
-                                subject: lhs.into(),
-                                key,
-                            },
-                            loc,
-                        );
+                        let loc = Loc::span(lhs.loc, key.loc);
+                        let expr = Expression::Access {
+                            subject: lhs.into(),
+                            key,
+                        }
+                        .at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -842,8 +832,8 @@ impl<'a> Parser<'a> {
                     } else {
                         let t = self.expect_token()?;
 
-                        let loc = wrap_locations(lhs.loc, t.loc);
-                        let expr = Src::new(Expression::Try(Box::new(lhs)), loc);
+                        let loc = Loc::span(lhs.loc, t.loc);
+                        let expr = Expression::Try(Box::new(lhs)).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -853,8 +843,8 @@ impl<'a> Parser<'a> {
                     } else {
                         let t = self.expect_token()?;
 
-                        let loc = wrap_locations(lhs.loc, t.loc);
-                        let expr = Src::new(Expression::Unwrap(Box::new(lhs)), loc);
+                        let loc = Loc::span(lhs.loc, t.loc);
+                        let expr = Expression::Unwrap(Box::new(lhs)).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -865,9 +855,8 @@ impl<'a> Parser<'a> {
                         let _ = self.expect_token()?;
                         let rhs = self.parse_expression(BP_COALESCE)?;
 
-                        let loc = wrap_locations(lhs.loc, rhs.loc);
-                        let expr =
-                            Src::new(Expression::Coalesce(Box::new(lhs), Box::new(rhs)), loc);
+                        let loc = Loc::span(lhs.loc, rhs.loc);
+                        let expr = Expression::Coalesce(Box::new(lhs), Box::new(rhs)).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -877,8 +866,8 @@ impl<'a> Parser<'a> {
                     } else {
                         self.expect_token()?;
                         let rhs = self.parse_expression(BP_SPREAD)?;
-                        let loc = wrap_locations(lhs.loc, rhs.loc);
-                        let expr = Src::new(Expression::Range(lhs.into(), rhs.into()), loc);
+                        let loc = Loc::span(lhs.loc, rhs.loc);
+                        let expr = Expression::Range(lhs.into(), rhs.into()).at(loc);
                         self.parse_continuation(expr, bp)?
                     }
                 }
@@ -890,43 +879,34 @@ impl<'a> Parser<'a> {
 
                         if let Some(a) = self.next_if_kind(&TokenKind::Assign)? {
                             if let Some(t) = self.next_if_kind(&TokenKind::RightParen)? {
-                                let loc = wrap_locations(lhs.loc, t.loc);
-                                let expr = Src::new(
-                                    Expression::Call {
-                                        subject: lhs.into(),
-                                        arguments: CallExpression::DestructureImplicit(a.loc)
-                                            .into(),
-                                    },
-                                    loc,
-                                );
+                                let loc = Loc::span(lhs.loc, t.loc);
+                                let expr = Expression::Call {
+                                    subject: lhs.into(),
+                                    arguments: CallExpression::DestructureImplicit(a.loc).into(),
+                                }
+                                .at(loc);
                                 self.parse_continuation(expr, bp)?
                             } else {
                                 let expr = self.parse_expression(0)?;
                                 let t = self.expect_kind(TokenKind::RightParen)?;
-                                let loc = wrap_locations(lhs.loc, t.loc);
-                                let expr = Src::new(
-                                    Expression::Call {
-                                        subject: lhs.into(),
-                                        arguments: CallExpression::Destructure(expr).into(),
-                                    },
-                                    loc,
-                                );
+                                let loc = Loc::span(lhs.loc, t.loc);
+                                let expr = Expression::Call {
+                                    subject: lhs.into(),
+                                    arguments: CallExpression::Destructure(expr).into(),
+                                }
+                                .at(loc);
                                 self.parse_continuation(expr, bp)?
                             }
                         } else {
                             let args = self.parse_inner_args()?;
                             let e = self.expect_kind(TokenKind::RightParen)?;
-                            let arguments = Src::new(args, wrap_locations(t.loc, e.loc));
-
-                            let loc = wrap_locations(lhs.loc, arguments.loc);
-
-                            let expr = Src::new(
-                                Expression::Call {
-                                    subject: lhs.into(),
-                                    arguments: CallExpression::Inline(arguments).into(),
-                                },
-                                loc,
-                            );
+                            let args_loc = Loc::span(t.loc, e.loc);
+                            let call_loc = Loc::span(lhs.loc, args_loc);
+                            let expr = Expression::Call {
+                                subject: lhs.into(),
+                                arguments: CallExpression::Inline(args.at(args_loc)).into(),
+                            }
+                            .at(call_loc);
 
                             self.parse_continuation(expr, bp)?
                         }
@@ -954,8 +934,8 @@ impl<'a> Parser<'a> {
         } else {
             self.expect_token()?;
             let rhs = self.parse_expression(bp_op)?;
-            let loc = wrap_locations(lhs.loc, rhs.loc);
-            let expr = Src::new(factory(lhs.into(), rhs.into()), loc);
+            let loc = Loc::span(lhs.loc, rhs.loc);
+            let expr = factory(lhs.into(), rhs.into()).at(loc);
             self.parse_continuation(expr, bp)?
         })
     }
@@ -967,7 +947,7 @@ impl<'a> Parser<'a> {
             if let Some(TokenKind::Identifier(name)) = p.iter.peek_kind()? {
                 let name = name.clone();
                 let t = p.expect_token()?;
-                let name = Src::new(name, t.loc);
+                let name = name.at(t.loc);
 
                 // XXX Do not allow 'self' with type
                 // XXX Only allow 'self' as first argument
@@ -977,15 +957,15 @@ impl<'a> Parser<'a> {
                     let param = p.complete_param_expr(Some(name), type_expr)?;
                     Ok(param)
                 } else if infer_types {
-                    let type_expr = Src::new(TypeExpression::Infer, t.loc);
+                    let type_expr = TypeExpression::Infer.at(t.loc);
                     let param = p.complete_param_expr(Some(name), type_expr)?;
                     Ok(param)
                 } else if name.as_str() == "self" {
-                    let type_expr = Src::new(TypeExpression::SelfType, t.loc);
+                    let type_expr = TypeExpression::SelfType.at(t.loc);
                     let param = p.complete_param_expr(Some(name), type_expr)?;
                     Ok(param)
                 } else {
-                    let type_expr = Src::new(TypeExpression::from_ident(name), t.loc);
+                    let type_expr = TypeExpression::from_ident(name).at(t.loc);
                     let type_expr = p.parse_type_suffix(type_expr)?;
 
                     let param = p.complete_param_expr(None, type_expr)?;
@@ -1000,7 +980,7 @@ impl<'a> Parser<'a> {
 
         let r = self.expect_kind(TokenKind::RightParen)?;
 
-        Ok(Src::new(params, wrap_locations(l.loc, r.loc)))
+        Ok(params.at(Loc::span(l.loc, r.loc)))
     }
 
     fn complete_param_expr(
@@ -1026,16 +1006,15 @@ impl<'a> Parser<'a> {
             if let Some(l) = self.next_if_kind(&TokenKind::LeftParen)? {
                 let args = self.parse_inner_args()?;
                 let e = self.expect_kind(TokenKind::RightParen)?;
-                let args = Src::new(args, wrap_locations(l.loc, e.loc));
-
-                let loc = wrap_locations(t.loc, args.loc);
-                return Ok(Some(Src::new(
+                let args_loc = Loc::span(l.loc, e.loc);
+                let attr_loc = Loc::span(t.loc, args_loc);
+                return Ok(Some(
                     AttributeExpression {
                         name,
-                        args: Some(args),
-                    },
-                    loc,
-                )));
+                        args: Some(args.at(args_loc)),
+                    }
+                    .at(attr_loc),
+                ));
             }
         }
 
@@ -1061,25 +1040,22 @@ impl<'a> Parser<'a> {
     fn parse_match_pattern(&mut self) -> Result<Src<MatchPattern>> {
         let token = self.expect_token()?;
         let pattern = match token.as_ref() {
-            TokenKind::True => Src::new(MatchPattern::Literal(Literal::True), token.loc),
-            TokenKind::False => Src::new(MatchPattern::Literal(Literal::False), token.loc),
-            TokenKind::Number(n) => Src::new(MatchPattern::Literal(Literal::Int(*n)), token.loc),
-            TokenKind::Char(c) => Src::new(MatchPattern::Literal(Literal::Char(*c)), token.loc),
+            TokenKind::True => MatchPattern::Literal(Literal::True).at(token.loc),
+            TokenKind::False => MatchPattern::Literal(Literal::False).at(token.loc),
+            TokenKind::Number(n) => MatchPattern::Literal(Literal::Int(*n)).at(token.loc),
+            TokenKind::Char(c) => MatchPattern::Literal(Literal::Char(*c)).at(token.loc),
             TokenKind::Minus => {
                 let next_token = self.expect_token()?;
-                let loc = wrap_locations(token.loc, next_token.loc);
+                let loc = Loc::span(token.loc, next_token.loc);
                 match next_token.as_ref() {
-                    TokenKind::Number(n) => Src::new(MatchPattern::Literal(Literal::Int(-n)), loc),
+                    TokenKind::Number(n) => MatchPattern::Literal(Literal::Int(-n)).at(loc),
                     _ => todo!("invalid token after {next_token:?}"),
                 }
             }
             TokenKind::Quotation(quotation) => {
                 let s = self.iter.next_string_chars(quotation)?;
                 self.expect_kind(token.cloned())?;
-                Src::new(
-                    MatchPattern::Literal(Literal::Str(s.into_inner().into())),
-                    token.loc,
-                )
+                MatchPattern::Literal(Literal::Str(s.into_inner().into())).at(token.loc)
             }
             TokenKind::Identifier(s) => {
                 // XXX Hard-coded parsing of Ok/Err
@@ -1088,17 +1064,17 @@ impl<'a> Parser<'a> {
                         let t = self.expect_kind(TokenKind::LeftParen)?;
                         let pattern = self.parse_match_pattern()?;
                         let e = self.expect_kind(TokenKind::RightParen)?;
-                        let loc = wrap_locations(t.loc, e.loc);
+                        let loc = Loc::span(t.loc, e.loc);
 
-                        Src::new(MatchPattern::FallibleOk(Box::new(pattern)), loc)
+                        MatchPattern::FallibleOk(Box::new(pattern)).at(loc)
                     }
                     "Err" => {
                         let t = self.expect_kind(TokenKind::LeftParen)?;
                         let pattern = self.parse_match_pattern()?;
                         let e = self.expect_kind(TokenKind::RightParen)?;
-                        let loc = wrap_locations(t.loc, e.loc);
+                        let loc = Loc::span(t.loc, e.loc);
 
-                        Src::new(MatchPattern::FallibleErr(Box::new(pattern)), loc)
+                        MatchPattern::FallibleErr(Box::new(pattern)).at(loc)
                     }
                     _ => self.handle_identifier_match_pattern(s.clone(), token.loc)?,
                 }
@@ -1107,22 +1083,18 @@ impl<'a> Parser<'a> {
                 // XXX Inconsistent. Here the metch consumes the paren, but in parse_expression we only peek.
                 let pattern = self.parse_inner_tuple_match_pattern()?;
                 let e = self.expect_kind(TokenKind::RightParen)?;
-
-                let loc = wrap_locations(token.loc, e.loc);
-                Src::new(MatchPattern::Tuple(pattern), loc)
+                let loc = Loc::span(token.loc, e.loc);
+                MatchPattern::Tuple(pattern).at(loc)
             }
             TokenKind::DoubleColon => {
                 let ident = self.expect_ident()?;
                 if let Some(TokenKind::LeftParen) = self.iter.peek_kind()? {
                     let pattern = self.parse_tuple_match_pattern()?;
-                    let loc = wrap_locations(token.loc, pattern.loc);
-                    Src::new(
-                        MatchPattern::Variant(None, ident, Some(pattern.into_inner())),
-                        loc,
-                    )
+                    let loc = Loc::span(token.loc, pattern.loc);
+                    MatchPattern::Variant(None, ident, Some(pattern.into_inner())).at(loc)
                 } else {
-                    let loc = wrap_locations(token.loc, ident.loc);
-                    Src::new(MatchPattern::Variant(None, ident, None), loc)
+                    let loc = Loc::span(token.loc, ident.loc);
+                    MatchPattern::Variant(None, ident, None).at(loc)
                 }
             }
             _ => todo!("Invalid pattern: {token:?}"),
@@ -1136,26 +1108,22 @@ impl<'a> Parser<'a> {
         loc: Loc,
     ) -> Result<Src<MatchPattern>> {
         if ident.as_str() == "_" {
-            return Ok(Src::new(MatchPattern::Discard, loc));
+            return Ok(MatchPattern::Discard.at(loc));
         }
         if self.next_if_kind(&TokenKind::DoubleColon)?.is_some() {
             let prefix = ident;
             let name = self.expect_ident()?;
             let expr = if let Some(TokenKind::LeftParen) = self.iter.peek_kind()? {
                 let pattern = self.parse_tuple_match_pattern()?;
-                let loc = wrap_locations(loc, pattern.loc);
-                Src::new(
-                    MatchPattern::Variant(Some(prefix), name, Some(pattern.into_inner())),
-                    loc,
-                )
+                let loc = Loc::span(loc, pattern.loc);
+                MatchPattern::Variant(Some(prefix), name, Some(pattern.into_inner())).at(loc)
             } else {
-                let loc = wrap_locations(loc, name.loc);
-                Src::new(MatchPattern::Variant(Some(prefix), name, None), loc)
+                let loc = Loc::span(loc, name.loc);
+                MatchPattern::Variant(Some(prefix), name, None).at(loc)
             };
             Ok(expr)
         } else {
-            let expr = Src::new(MatchPattern::Assignee(ident), loc);
-            Ok(expr)
+            Ok(MatchPattern::Assignee(ident).at(loc))
         }
     }
 
@@ -1164,8 +1132,7 @@ impl<'a> Parser<'a> {
         let pattern = self.parse_inner_tuple_match_pattern()?;
         let e = self.expect_kind(TokenKind::RightParen)?;
 
-        let loc = wrap_locations(t.loc, e.loc);
-        Ok(Src::new(pattern, loc))
+        Ok(pattern.at(Loc::span(t.loc, e.loc)))
     }
 
     fn parse_inner_tuple_match_pattern(&mut self) -> Result<Vec<MatchPatternItem>> {
@@ -1176,7 +1143,7 @@ impl<'a> Parser<'a> {
 
                 if p.next_if_kind(&TokenKind::Colon)?.is_some() {
                     let pattern = p.parse_match_pattern()?;
-                    Ok(MatchPatternItem::named(Src::new(name, t.loc), pattern))
+                    Ok(MatchPatternItem::named(name.at(t.loc), pattern))
                 } else {
                     let pattern = p.handle_identifier_match_pattern(name.clone(), t.loc)?;
                     // Must we treat plain assignee as named?
@@ -1193,8 +1160,8 @@ impl<'a> Parser<'a> {
         match self.peek_kind_or_error()? {
             TokenKind::Identifier(ident) => {
                 let token = self.expect_token()?;
-                let assignee = Assignee::scalar(Src::new(ident.clone(), token.loc));
-                Ok(Src::new(assignee, token.loc))
+                let assignee = Assignee::scalar(ident.clone().at(token.loc));
+                Ok(assignee.at(token.loc))
             }
             TokenKind::LeftParen => self.parse_destructuring_pattern(None),
             _ => todo!("Expected assignment"),
@@ -1214,16 +1181,15 @@ impl<'a> Parser<'a> {
                     Ok(assignee)
                 } else {
                     let assignee = Assignee::scalar(ident.clone()); // Discard if '_'
-                    let assignee = Src::new(assignee, ident.loc);
+                    let assignee = assignee.at(ident.loc);
                     Ok(assignee)
                 }
             }
         })?;
 
         let e = self.expect_kind(TokenKind::RightParen)?;
-        let loc = wrap_locations(t.loc, e.loc);
         let assignee = Assignee::destructure(name, pattern);
-        Ok(Src::new(assignee, loc))
+        Ok(assignee.at(Loc::span(t.loc, e.loc)))
     }
 
     fn parse_variants(&mut self) -> Result<Vec<VariantExpression>> {
@@ -1277,7 +1243,7 @@ impl<'a> Parser<'a> {
             if let Some(TokenKind::Identifier(name)) = p.iter.peek_kind()? {
                 let name = name.clone();
                 let t = p.expect_token()?;
-                let name = Src::new(name, t.loc);
+                let name = name.at(t.loc);
 
                 if p.next_if_kind(&TokenKind::Colon)?.is_some() {
                     let value = p.parse_expression(0)?;
@@ -1301,32 +1267,29 @@ impl<'a> Parser<'a> {
             let inner = self.parse_type_expr()?;
             let r = self.expect_kind(TokenKind::RightSquare)?;
 
-            let kind = TypeExpression::List(inner.into());
-            let expr = Src::new(kind, wrap_locations(l.loc, r.loc));
+            let expr = TypeExpression::List(inner.into()).at(Loc::span(l.loc, r.loc));
             self.parse_type_suffix(expr)
         } else if let Some(TokenKind::LeftParen) = self.iter.peek_kind()? {
             let params = self.parse_params(false)?;
-
             let loc = params.loc;
-            let kind = TypeExpression::Tuple(params.into_inner());
-            let expr = Src::new(kind, loc);
+            let expr = TypeExpression::Tuple(params.into_inner()).at(loc);
             self.parse_type_suffix(expr)
         } else {
             let raw = self.expect_ident()?;
-            let expr = Src::new(TypeExpression::from_ident(raw.clone()), raw.loc);
+            let expr = TypeExpression::from_ident(raw.clone()).at(raw.loc);
             self.parse_type_suffix(expr)
         }
     }
 
     fn parse_type_suffix(&mut self, expr: Src<TypeExpression>) -> Result<Src<TypeExpression>> {
         if let Some(t) = self.next_if_kind(&TokenKind::Question)? {
-            let loc = wrap_locations(expr.loc, t.loc);
-            let expr = Src::new(TypeExpression::Opt(expr.into()), loc);
+            let loc = Loc::span(expr.loc, t.loc);
+            let expr = TypeExpression::Opt(expr.into()).at(loc);
             self.parse_type_suffix(expr)
         } else if self.next_if_kind(&TokenKind::Tilde)?.is_some() {
             let err = self.parse_type_expr()?;
-            let loc = wrap_locations(expr.loc, err.loc);
-            let expr = Src::new(TypeExpression::Fallible(expr.into(), err.into()), loc);
+            let loc = Loc::span(expr.loc, err.loc);
+            let expr = TypeExpression::Fallible(expr.into(), err.into()).at(loc);
             Ok(expr)
         } else {
             Ok(expr)
@@ -1412,7 +1375,7 @@ impl<'a> Parser<'a> {
     fn expect_ident(&mut self) -> Result<Src<Ident>> {
         let token = self.expect_token()?;
         match token.as_ref() {
-            TokenKind::Identifier(name) => Ok(Src::new(name.clone(), token.loc)),
+            TokenKind::Identifier(name) => Ok(name.clone().at(token.loc)),
             _ => Err(ParseError::expected("identifier").at(token.loc)),
         }
     }
@@ -1517,10 +1480,7 @@ impl<'a> Parser<'a> {
         loop {
             let s = self.iter.next_string_chars(quotation)?;
             if !s.is_empty() {
-                let src = Src::new(
-                    Expression::Literal(Literal::Str((*s.as_ref()).into())),
-                    s.loc,
-                );
+                let src = Expression::Literal(Literal::Str((*s.as_ref()).into())).at(s.loc);
                 tokens.push(src);
             }
 
@@ -1534,14 +1494,12 @@ impl<'a> Parser<'a> {
                                     self.expect_kind(TokenKind::RightBrace)?;
                                     expr
                                 }
-                                TokenKind::Identifier(n) => Src::new(
-                                    Expression::Ref(Src::new(n.clone(), token.loc)),
-                                    token.loc,
-                                ),
-                                TokenKind::Dollar => Src::new(
-                                    Expression::Literal(Literal::Str("$".into())),
-                                    token.loc,
-                                ),
+                                TokenKind::Identifier(n) => {
+                                    Expression::Ref(n.clone().at(token.loc)).at(token.loc)
+                                }
+                                TokenKind::Dollar => {
+                                    Expression::Literal(Literal::Str("$".into())).at(token.loc)
+                                }
                                 _ => return Err(ParseError::unexpected_token().at(token.loc)),
                             };
                             tokens.push(expr);
@@ -1561,12 +1519,12 @@ impl<'a> Parser<'a> {
                             _ => return Err(ParseError::unexpected_token().at(token.loc)),
                         };
 
-                        tokens.push(Src::new(Expression::Literal(literal), token.loc));
+                        tokens.push(Expression::Literal(literal).at(token.loc));
                     }
                     TokenKind::Quotation(q) if *q == *quotation => {
-                        let loc = wrap_locations(loc, token.loc);
+                        let loc = Loc::span(loc, token.loc);
 
-                        return Ok(Src::new(Expression::String(tokens), loc));
+                        return Ok(Expression::String(tokens).at(loc));
                     }
                     t => todo!("unexpected token in string: {t:?}"),
                 }
@@ -1575,11 +1533,4 @@ impl<'a> Parser<'a> {
             }
         }
     }
-}
-
-fn wrap_locations(start: Loc, end: Loc) -> Loc {
-    Loc::new(
-        cmp::min(start.start, end.start),
-        cmp::max(start.end, end.end),
-    )
 }

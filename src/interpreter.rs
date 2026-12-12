@@ -9,7 +9,7 @@ use async_lock::RwLock;
 use crate::{
     error::{ScriptError, ScriptErrorKind, ScriptResult},
     ident::Ident,
-    lexer::{Loc, Src},
+    lexer::{AtLoc, Loc, Src},
     parser::{
         Assignee, CallExpression, Expression, Literal, MatchArm, MatchPattern, MatchPatternItem,
         Statement,
@@ -1210,7 +1210,7 @@ fn eval_tuple_match_pattern(
             .iter()
             .map(|i| {
                 TupleItemType::new(
-                    i.name.as_ref().map(|n| Src::new(n.clone(), Loc::void())),
+                    i.name.as_ref().map(|n| n.clone().at(Loc::void())),
                     ScriptType::Unknown,
                 )
             })
